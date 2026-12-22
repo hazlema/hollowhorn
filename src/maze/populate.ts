@@ -1,0 +1,212 @@
+import type { Rng } from '../core/rng';
+import type { FloorSpec, MonsterKind } from './floors';
+import { CELL, type Dir, DIRS, DX, DZ, type Maze, opposite, WALL_T } from './maze';
+
+export type ItemKind = 'bolts' | 'medkit' | 'map' | 'key';
+export type PropKind = 'barrel' | 'crate' | 'keg' | 'crates' | 'rubble' | 'candles' | 'sword';
+
+export interface Placed {
+  x: number;
+  z: number;
+  yaw: number;
+  cell: number;
+}
+export interface FloorPlan {
+  start: number;
+  startYaw: number;
+  exit: number;
+  /** Direction from the exit cell's centre to the gate. */
+  gateDir: Dir;
+  gateWall: number;
+  items: (Placed & { kind: ItemKind })[];
+  chests: (Placed & { loot: ItemKind[]; gold: boolean })[];
+  monsters: (Placed & { kind: MonsterKind; asleep: boolean })[];
+  torches: (Placed & { dir: Dir; wall: number })[];
+  tapestries: (Placed & { dir: Dir; wall: number; art: number })[];
+  props: (Placed & { kind: PropKind })[];
+}
+
+/** Yaw that makes something face along a direction, for models that look down +z. */
+export const yawOf = (d: Dir): number => Math.atan2(DX[d], DZ[d]);
+
+/** Decide where everything on a floor goes. Pure data, so it can be tested without a renderer. */
+export function populate(m: Maze, spec: FloorSpec, rng: Rng): FloorPlan {
+  const used = new Set<number>();
+  const walls = new Set<number>();
+
+  // Start in the dead end nearest a corner. The gate goes in the far reaches.
+  const ends = m.deadEnds();
+  const corners = [m.cell(0, 0), m.cell(m.w - 1, 0), m.cell(0, m.h - 1), m.cell(m.w - 1, m.h - 1)];
+  const start = rng.pick(corners);
+  const fromStart = m.distances(start);
+  const isOuterCell = (c: number): boolean => m.cx(c) === 0 || m.cy(c) === 0 || m.cx(c) === m.w - 1 || m.cy(c) === m.h - 1;
+  let exit = -1;
+  for (let c = 0; c < m.size; c++) {
+    if (c === start || !isOuterCell(c)) continue;
+    if (exit < 0 || fromStart[c] > fromStart[exit]) exit = c;
+  }
+  const gateDir = DIRS.filter((d) => m.neighbour(exit, d) < 0).sort((a, b) => {
+    // Prefer a gate you walk straight into.
+    const ax = m.open(exit, opposite(a)) ? 0 : 1;
+    const bx = m.open(exit, opposite(b)) ? 0 : 1;
+    return ax - bx;
+  })[0];
+  const gateWall = m.wallId(exit, gateDir);
+  used.add(start).add(exit);
+  walls.add(gateWall);
+
+  const at = (c: number, spread = 0): Placed => ({
+    cell: c,
+    x: m.centreX(c) + rng.range(-spread, spread),
+    z: m.centreZ(c) + rng.range(-spread, spread),
+    yaw: rng.range(0, Math.PI * 2),
+  });
+  /** Against the back wall of a cell, facing the way in. */
+  const backed = (c: number): Placed => {
+    const e = m.exits(c)[0] ?? 0;
+    const back = opposite(e);
+    const off = CELL / 2 - WALL_T / 2 - 0.75;
+    const solid = !m.open(c, back);
+    return {
+      cell: c,
+      x: m.centreX(c) + (solid ? DX[back] * off : 0),
+      z: m.centreZ(c) + (solid ? DZ[back] * off : 0),
+      yaw: yawOf(e),
+    };
+  };
+
+  const items: FloorPlan['items'] = [];
+  const chests: FloorPlan['chests'] = [];
+
+  // Keys: dead ends far from the start, the gate and each other.
+  const anchors = [start, exit];
+  for (let i = 0; i < spec.keys; i++) {
+    const field = m.distances(anchors);
+    const pool = ends.filter((c) => !used.has(c));
+    const all = pool.length ? pool : Array.from({ length: m.size }, (_, c) => c).filter((c) => !used.has(c));
+    const c = all.reduce((a, b) => (field[b] > field[a] ? b : a));
+    items.push({ ...at(c), kind: 'key' });
+    used.add(c);
+    anchors.push(c);
+  }
+
+  // Chests fill the remaining dead ends, so exploring one is never wasted.
+  const spare = rng.shuffle(ends.filter((c) => !used.has(c)));
+  const others = rng.shuffle(Array.from({ length: m.size }, (_, c) => c).filter((c) => !used.has(c) && !ends.includes(c)));
+  for (let i = 0; i < spec.chests; i++) {
+    const c = spare.shift() ?? others.shift();
+    if (c === undefined) break;
+    used.add(c);
+    const gold = i === 0;
+    const loot: ItemKind[] = gold ? ['bolts', 'bolts', 'medkit'] : rng.chance(0.4) ? ['bolts', 'medkit'] : ['bolts', 'bolts'];
+    chests.push({ ...backed(c), loot, gold });
+  }
+
+  // Loose supplies: spread out by always choosing the emptiest region.
+  const loose: ItemKind[] = [
+    ...Array<ItemKind>(spec.bolts).fill('bolts'),
+    ...Array<ItemKind>(spec.medkits).fill('medkit'),
+    ...Array<ItemKind>(spec.maps).fill('map'),
+  ];
+  rng.shuffle(loose);
+  const taken = [start, ...chests.map((c) => c.cell)];
+  // The first bundle sits close to the start, as a taught lesson.
+  const near = Array.from({ length: m.size }, (_, c) => c).filter((c) => fromStart[c] === 2 && !used.has(c));
+  if (near.length) {
+    const c = near[0];
+    items.push({ ...at(c, 0.8), kind: 'bolts' });
+    used.add(c);
+    taken.push(c);
+    loose.splice(loose.indexOf('bolts'), 1);
+  }
+  for (const kind of loose) {
+    const field = m.distances(taken);
+    const pool = Array.from({ length: m.size }, (_, c) => c).filter((c) => !used.has(c));
+    if (!pool.length) break;
+    pool.sort((a, b) => field[b] - field[a]);
+    const c = pool[rng.int(Math.min(5, pool.length))];
+    items.push({ ...at(c, 1.0), kind });
+    used.add(c);
+    taken.push(c);
+  }
+
+  // Monsters keep away from the start, and from one another.
+  const monsters: FloorPlan['monsters'] = [];
+  const lairs: number[] = [];
+  const kinds: MonsterKind[] = [];
+  for (const [k, n] of Object.entries(spec.monsters) as [MonsterKind, number][]) for (let i = 0; i < n; i++) kinds.push(k);
+  kinds.sort((a, b) => Number(b === 'minotaur') - Number(a === 'minotaur'));
+  for (const kind of kinds) {
+    const safe = kind === 'minotaur' ? Math.max(...fromStart) * 0.55 : kind === 'minion' ? 4 : 6;
+    const crowd = lairs.length ? m.distances(lairs) : null;
+    const pool = Array.from({ length: m.size }, (_, c) => c).filter((c) => fromStart[c] >= safe && !lairs.includes(c) && c !== exit);
+    if (!pool.length) break;
+    pool.sort((a, b) => (crowd ? crowd[b] - crowd[a] : 0));
+    const c = pool[rng.int(Math.max(1, Math.floor(pool.length * 0.5)))];
+    lairs.push(c);
+    monsters.push({ ...at(c, kind === 'minotaur' ? 0 : 1.0), kind, asleep: kind === 'minion' ? rng.chance(0.65) : kind === 'warrior' && rng.chance(0.4) });
+  }
+
+  // Torches: walk the maze and light a wall wherever it has been dark for a while.
+  const torches: FloorPlan['torches'] = [];
+  const onWall = (c: number, d: Dir, off: number): Placed => {
+    const r = CELL / 2 - WALL_T / 2 - off;
+    return { cell: c, x: m.centreX(c) + DX[d] * r, z: m.centreZ(c) + DZ[d] * r, yaw: yawOf(opposite(d)) };
+  };
+  const freeWall = (c: number): Dir | -1 => {
+    const list = rng.shuffle(DIRS.filter((d) => !m.open(c, d) && !walls.has(m.wallId(c, d))));
+    return list.length ? list[0] : -1;
+  };
+  const light = (c: number): void => {
+    const d = freeWall(c);
+    if (d === -1) return;
+    const id = m.wallId(c, d);
+    walls.add(id);
+    torches.push({ ...onWall(c, d, 0.02), dir: d, wall: id });
+  };
+  light(start);
+  const order = Array.from({ length: m.size }, (_, c) => c).sort((a, b) => fromStart[a] - fromStart[b]);
+  for (const c of order) {
+    if (c === exit) continue;
+    const lit = torches.length ? m.distances(torches.map((t) => t.cell))[c] : 99;
+    if (lit >= spec.torchGap && rng.chance(0.85)) light(c);
+  }
+
+  // Tapestries are landmarks: each picture hangs once, at a junction if possible.
+  const tapestries: FloorPlan['tapestries'] = [];
+  const spots = rng.shuffle(Array.from({ length: m.size }, (_, c) => c)).sort((a, b) => m.exits(b).length - m.exits(a).length);
+  for (let art = 0; art < 6; art++) {
+    const far = tapestries.length ? m.distances(tapestries.map((t) => t.cell)) : null;
+    const c = spots.find((s) => freeWall(s) !== -1 && s !== exit && (!far || far[s] >= 4));
+    if (c === undefined) break;
+    const d = freeWall(c) as Dir;
+    walls.add(m.wallId(c, d));
+    tapestries.push({ ...onWall(c, d, 0.03), dir: d, wall: m.wallId(c, d), art });
+  }
+
+  // Clutter hugs the corners, out of the walking line.
+  const props: FloorPlan['props'] = [];
+  const kindsByFloor: Record<number, PropKind[]> = {
+    1: ['barrel', 'crate', 'rubble', 'keg', 'barrel'],
+    2: ['candles', 'candles', 'rubble', 'sword', 'barrel', 'crates'],
+    3: ['rubble', 'sword', 'crates', 'barrel', 'rubble'],
+  };
+  for (let c = 0; c < m.size; c++) {
+    if (c === start || c === exit || chests.some((k) => k.cell === c) || !rng.chance(0.42)) continue;
+    // A corner needs two solid walls.
+    const quads = ([[0, 1], [1, 2], [2, 3], [3, 0]] as [Dir, Dir][]).filter(([a, b]) => !m.open(c, a) && !m.open(c, b));
+    if (!quads.length) continue;
+    const [a, b] = rng.pick(quads);
+    const off = CELL / 2 - 1.15;
+    const kind = rng.pick(kindsByFloor[spec.id]);
+    props.push({
+      cell: c, kind,
+      x: m.centreX(c) + (DX[a] + DX[b]) * off,
+      z: m.centreZ(c) + (DZ[a] + DZ[b]) * off,
+      yaw: rng.range(0, Math.PI * 2),
+    });
+  }
+
+  const startYaw = yawOf(m.exits(start)[0] ?? 0);
+  return { start, startYaw, exit, gateDir, gateWall, items, chests, monsters, torches, tapestries, props };
+}

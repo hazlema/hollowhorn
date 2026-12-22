@@ -1,0 +1,431 @@
+import * as THREE from 'three';
+import { Follow } from './actors/camera';
+import { type Ctx, freshStats, type Stats } from './actors/context';
+import { Minotaur } from './actors/minotaur';
+import { KINDS, Monster } from './actors/monster';
+import { type Carry, freshCarry, Player } from './actors/player';
+import { LEVEL, Recentre } from './actors/recentre';
+import type { Assets } from './core/assets';
+import type { Voice, Sound } from './core/audio';
+import type { Input } from './core/input';
+import { Rng } from './core/rng';
+import { FLOORS, type FloorSpec } from './maze/floors';
+import { Maze } from './maze/maze';
+import { describeJunction, facingFromYaw } from './maze/narrator';
+import { type FloorPlan, populate } from './maze/populate';
+import type { Post } from './render/post';
+import type { Hud } from './ui/hud';
+import type { MapInfo } from './ui/map';
+import { Blobs } from './world/blobs';
+import { Fx } from './world/fx';
+import { Items } from './world/items';
+import { Level } from './world/level';
+import { shared } from './world/light';
+import { Paint, STENCILS } from './world/paint';
+import { Shots } from './world/shots';
+import { THEMES } from './world/themes';
+
+export type Outcome = 'dead' | 'clear' | 'won';
+const MAP_SECONDS = 9;
+
+export class Game {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(64, 1, 0.08, 420);
+  readonly follow = new Follow(this.camera);
+  readonly fx = new Fx();
+  private readonly blobs = new Blobs();
+  ctx: Ctx | null = null;
+  floor = 0;
+  /** What you carried in, so a death puts you back at the stairs with it. */
+  entry: Carry = freshCarry();
+  /** Whole run, for the last screen. */
+  total: Stats = freshStats();
+  sens = 1;
+  running = false;
+  readonly recentre = new Recentre();
+  /** Is the crosshair on a monster? */
+  private foe = false;
+  onEnd: ((o: Outcome) => void) | null = null;
+  onMap: ((info: MapInfo | null) => void) | null = null;
+  onCameraLock: ((on: boolean) => void) | null = null;
+
+  plan!: FloorPlan;
+  private visited = new Set<number>();
+  private route: [number, number][] = [];
+  private goalField: Int16Array = new Int16Array(0);
+  private lastCell = -1;
+  private quiet = 0;
+  private told = new Map<number, number>();
+  private readonly near = new Set<number>();
+  private readonly loot = new Set<number>();
+  private ending = 0;
+  private outcome: Outcome | null = null;
+  private mapFor = 0;
+  private danger = 0;
+  private taught = 0;
+  private mote = 0;
+  private gateSeen = false;
+  private later: { at: number; run: () => void }[] = [];
+
+  constructor(private readonly assets: Assets, private readonly input: Input, private readonly sound: Sound, private readonly renderer: THREE.WebGLRenderer, private readonly post: Post, private readonly hud: Hud) {
+    this.scene.add(this.fx.group, this.blobs.mesh, this.camera);
+  }
+
+  get spec(): FloorSpec {
+    return FLOORS[this.floor];
+  }
+  get keysNeeded(): number {
+    return Math.max(1, this.spec.keys);
+  }
+
+  resize(): void {
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.fx.resize(this.post.height, 64);
+  }
+
+  /** Build a floor and put the player on the stairs. */
+  async enter(floor: number, carry: Carry, seed: number): Promise<void> {
+    this.leave();
+    this.floor = floor;
+    this.entry = { ...carry };
+    const spec = this.spec;
+    const theme = THEMES[spec.id];
+    const rng = new Rng(seed);
+    const maze = Maze.generate(spec.w, spec.h, rng, spec.maze);
+    const plan = (this.plan = populate(maze, spec, rng));
+    const level = new Level(this.assets, maze, plan, spec, seed);
+    const paint = new Paint(maze, this.assets.tex2('paint'), theme.fog, theme.fogDensity);
+    const player = new Player(this.assets, carry, { color: spec.id === 3 ? 0xffa060 : 0xffb070, power: spec.id === 1 ? 24 : 30 });
+    const shots = new Shots(() => this.assets.mesh('bolt'));
+    const items = new Items(this.assets, plan, spec.id === 1);
+
+    const ctx: Ctx = (this.ctx = {
+      assets: this.assets, sound: this.sound, fx: this.fx, spec, maze, level, paint, player, monsters: [], shots, items,
+      nav: new Int16Array(maze.size).fill(-1), stats: freshStats(),
+      voice: (x, z): Voice => ({ x, z, muffled: maze.clear(x, z, player.pos.x, player.pos.z) ? 0 : 1 }),
+      noise: (cell, reach) => this.noise(cell, reach),
+      say: (t, s) => this.say(t, s),
+      toast: (t) => this.hud.toast(t),
+      smash: (w) => this.smash(w),
+      after: (s, run) => this.later.push({ at: ctx.stats.time + s, run }),
+      onKill: (m) => this.onKill(m),
+      onKey: () => this.onKey(),
+      onHit: (head, dead) => {
+        this.hud.hit(head, dead);
+      },
+    });
+    player.ctx = shots.ctx = items.ctx = ctx;
+    player.pos.set(maze.centreX(plan.start) + Math.sin(plan.startYaw) * 1.4, 0, maze.centreZ(plan.start) + Math.cos(plan.startYaw) * 1.4);
+    player.yaw = this.follow.yaw = plan.startYaw;
+    this.follow.pitch = LEVEL;
+    this.recentre.reset();
+    for (const p of plan.monsters) {
+      ctx.monsters.push(p.kind === 'minotaur' ? new Minotaur(ctx, p.x, p.z, p.yaw) : new Monster(ctx, p.kind, KINDS[p.kind], p.x, p.z, p.yaw, p.asleep));
+    }
+    this.scene.add(level.group, paint.mesh, player.root, player.torchLight, shots.group, items.group, ...ctx.monsters.map((m) => m.root));
+    this.scene.fog = new THREE.FogExp2(theme.fog, theme.fogDensity);
+    this.scene.background = new THREE.Color(theme.fog);
+    this.renderer.toneMappingExposure = theme.exposure;
+    this.fx.setFog(theme.fogDensity);
+    this.visited = new Set();
+    this.later = [];
+    this.route = [];
+    this.told.clear();
+    this.lastCell = -1;
+    this.quiet = 1.5;
+    this.ending = 0;
+    this.outcome = null;
+    this.mapFor = 0;
+    this.gateSeen = false;
+    this.danger = 0;
+    this.taught = floor === 0 ? 0 : 99;
+    this.hud.reset();
+    this.hud.goal(spec.goal);
+    this.follow.update(1, player.pos, maze, false, 0, 0, 0);
+    this.resize();
+    await this.renderer.compileAsync(this.scene, this.camera);
+  }
+
+  /** Tear down the current floor. */
+  leave(): void {
+    const c = this.ctx;
+    if (!c) return;
+    for (const m of c.monsters) m.dispose();
+    c.player.dispose();
+    c.paint.dispose();
+    c.level.dispose();
+    c.shots.dispose();
+    c.items.dispose();
+    this.fx.clear();
+    this.ctx = null;
+    this.onMap?.(null);
+  }
+
+  mapInfo(withMe: boolean): MapInfo {
+    const { maze, paint, level, items, player } = this.ctx!;
+    return {
+      maze, marks: paint.marks, visited: this.visited, route: withMe ? [] : this.route, exit: this.plan.exit, start: this.plan.start,
+      gate: level.gate, keys: items.items.filter((i) => i.kind === 'key'), chests: items.chests.filter((c) => !c.opened),
+      me: withMe ? { x: player.pos.x, z: player.pos.z, yaw: this.follow.yaw } : undefined, title: this.spec.name,
+    };
+  }
+
+  private say(text: string, seconds?: number): void {
+    this.hud.say(text, seconds ?? 3.2 + text.length / 24);
+  }
+
+  private noise(cell: number, reach: number): void {
+    const { monsters, maze } = this.ctx!;
+    let field: Int16Array | null = null;
+    for (const m of monsters) {
+      if (!m.alive || m.hunting) continue;
+      if (Math.abs(maze.cx(m.cell) - maze.cx(cell)) + Math.abs(maze.cy(m.cell) - maze.cy(cell)) > reach) continue;
+      field ??= maze.distances(cell);
+      const d = field[m.cell];
+      if (d >= 0 && d <= reach && (d <= 1 || Math.random() < 0.35)) m.wake();
+    }
+  }
+
+  private smash(wall: number): void {
+    const { level, paint, shots, maze, player, nav, items } = this.ctx!;
+    if (!level.smashWall(wall)) return;
+    // Others hid their quivers in these walls. Baiting a charge is how you restock.
+    const at = maze.wallPos(wall);
+    if (player.bolts < 14) items.put('bolts', at.x, at.z, 3, true);
+    paint.forgetWall(wall);
+    shots.forgetWall(wall);
+    maze.distances(player.cell, nav);
+    this.aimGoal();
+  }
+
+  private onKill(m: Monster): void {
+    const { stats, items, player, after } = this.ctx!;
+    stats.kills++;
+    if (m.kind === 'minotaur') {
+      after(1.6, () => {
+        items.put('key', m.pos.x, m.pos.z, 1, true);
+        this.aimGoal();
+      });
+      this.say('It falls slowly, like a wall. The key is yours.', 5);
+      return;
+    }
+    // Mercy: the emptier your quiver, the more often they turn out to be carrying some.
+    const odds = player.bolts <= 2 ? 0.8 : player.bolts < 7 ? 0.5 : 0.22;
+    if (Math.random() < odds) items.put('bolts', m.pos.x, m.pos.z, m.kind === 'warrior' ? 3 : 2, true);
+    else if (player.medkits === 0 && player.hp < 40 && Math.random() < 0.4) items.put('medkit', m.pos.x, m.pos.z, 1, true);
+  }
+
+  private onKey(): void {
+    const { player, level, sound, after } = this.ctx!;
+    if (player.keys >= this.keysNeeded) {
+      level.gate.opening = true;
+      after(0.5, () => sound.play('gate', { gain: 1.1 }));
+      this.fx.kick(0.4);
+      this.say('Iron grinds somewhere in the dark. The gate is open. Follow the draught.', 6);
+      this.hud.goal('The gate is open. Get out');
+    } else {
+      this.say(`One key. The gate has ${this.keysNeeded} locks.`, 4);
+      this.hud.goal(`Find ${this.keysNeeded - player.keys} more brass key, then the gate`);
+    }
+    this.aimGoal();
+  }
+
+  /** Steps to whatever the player should be looking for. */
+  private aimGoal(): void {
+    const { maze, items, monsters, level } = this.ctx!;
+    const keys = items.items.filter((i) => i.kind === 'key' && i.n > 0).map((i) => maze.cellAt(i.x, i.z));
+    const bull = monsters.find((m) => m.kind === 'minotaur' && m.alive);
+    const at = level.gate.opening ? [this.plan.exit] : keys.length ? keys : bull ? [bull.cell] : [this.plan.exit];
+    this.goalField = maze.distances(at, this.goalField.length === maze.size ? this.goalField : undefined);
+  }
+
+  /** Advance the world by a fixed or real time step. */
+  step(dt: number): void {
+    const c = this.ctx;
+    if (!c) return;
+    const { player, maze, level, stats, monsters } = c;
+    stats.time += dt;
+    shared.uTime.value += dt;
+    if (this.later.some((l) => l.at <= stats.time)) {
+      const due = this.later.filter((l) => l.at <= stats.time);
+      this.later = this.later.filter((l) => l.at > stats.time);
+      for (const l of due) l.run();
+    }
+    this.input.drift(dt);
+    if (player.alive) this.follow.look(this.input.dx, this.input.dy, this.sens);
+    if (this.input.pressed('KeyC')) {
+      this.recentre.on = !this.recentre.on;
+      this.hud.toast(this.recentre.on ? 'Camera lock on' : 'Camera lock off');
+      this.onCameraLock?.(this.recentre.on);
+    }
+    for (let i = 0; i < STENCILS.length; i++) if (this.input.pressed(`Digit${i + 1}`)) this.hud.stamped(i);
+    if (this.input.pressed('KeyM')) this.readMap();
+
+    player.update(dt, this.input, this.follow);
+    this.recentre.update(dt, this.input.dx, this.input.dy, { busy: player.busy || this.foe, walking: player.walking, facing: player.yaw }, this.follow);
+    const cell = player.cell;
+    if (cell !== this.lastCell) this.arrive(cell);
+    const last = this.route[this.route.length - 1];
+    if (!last || Math.hypot(last[0] - player.pos.x, last[1] - player.pos.z) > 1.6) this.route.push([player.pos.x, player.pos.z]);
+
+    let hunters = 0;
+    this.blobs.begin();
+    this.blobs.add(player.pos.x, player.pos.z, 0.62);
+    for (const m of monsters) {
+      m.update(dt);
+      if (m.hunting) hunters++;
+      if (m.root.visible && m.pos.y > -0.1) this.blobs.add(m.pos.x, m.pos.z, m.spec.radius * 1.5);
+    }
+    this.blobs.end();
+    for (let i = monsters.length - 1; i >= 0; i--) {
+      if (!monsters[i].gone) continue;
+      monsters[i].dispose();
+      monsters.splice(i, 1);
+    }
+    c.shots.update(dt);
+    c.items.update(dt);
+    level.update(dt, player.pos);
+    this.motes(dt);
+    this.follow.update(dt, player.pos, maze, player.aiming, Math.hypot(player.vel.x, player.vel.z), this.fx.shake, stats.time);
+    this.fx.update(dt);
+    this.sound.listener(player.pos.x, player.pos.z, this.follow.yaw);
+
+    // The music rises when something is after you.
+    const was = this.danger;
+    this.danger += ((hunters ? 1 : 0) - this.danger) * Math.min(1, dt * (hunters ? 2 : 0.35));
+    if (Math.abs(was - this.danger) > 0.0005) this.sound.mood(0.55 + 0.6 * this.danger, 0.4);
+
+    this.quiet = Math.max(0, this.quiet - dt);
+    this.teach();
+    this.prompts();
+    if (this.mapFor > 0) {
+      this.mapFor -= dt;
+      this.onMap?.(this.mapFor > 0 ? this.mapInfo(true) : null);
+    }
+    const bull = monsters.find((m): m is Minotaur => m instanceof Minotaur);
+    this.foe = this.follow.aim(maze, monsters, player.pos, 22, this.spec.roofed).monster !== null;
+    const wind = level.gate.opening ? Math.atan2(level.gate.x - player.pos.x, level.gate.z - player.pos.z) : null;
+    this.hud.update(dt, player, this.follow.yaw, this.foe, this.keysNeeded, bull?.aware && bull.alive ? { hp: bull.hp, max: bull.spec.hp } : null, wind);
+
+    if (!this.outcome) {
+      if (!player.alive) {
+        this.outcome = 'dead';
+        this.ending = 2.4;
+      } else if (level.gate.open > 0.7 && Math.hypot(player.pos.x - level.gate.x, player.pos.z - level.gate.z) < 1.5) {
+        this.outcome = this.floor === FLOORS.length - 1 ? 'won' : 'clear';
+        this.ending = 0.05;
+        for (const k of Object.keys(stats) as (keyof Stats)[]) this.total[k] += stats[k];
+      }
+    } else if (this.ending > 0 && (this.ending -= dt) <= 0) this.onEnd?.(this.outcome);
+  }
+
+  private readMap(): void {
+    const { player, sound } = this.ctx!;
+    if (this.mapFor > 0) {
+      this.mapFor = 0;
+      this.onMap?.(null);
+      return;
+    }
+    if (player.maps <= 0) {
+      this.hud.toast('You have no map scrolls');
+      return;
+    }
+    player.maps--;
+    this.mapFor = MAP_SECONDS;
+    sound.play('pickup', { gain: 0.6, rate: 0.7 });
+    this.hud.toast('The scroll starts to crumble');
+  }
+
+  /** The player stepped into another cell. */
+  private arrive(cell: number): void {
+    const { maze, player, nav, monsters, items, paint, stats } = this.ctx!;
+    const fresh = !this.visited.has(cell);
+    this.lastCell = cell;
+    maze.distances(cell, nav);
+    this.aimGoal();
+    const facing = facingFromYaw(this.follow.yaw);
+    const fight = monsters.some((m) => m.hunting && nav[m.cell] >= 0 && nav[m.cell] < 5);
+    const again = stats.time - (this.told.get(cell) ?? -99) < 45;
+    if (this.visited.size && !fight && !again && this.quiet <= 0) {
+      this.near.clear();
+      this.loot.clear();
+      let bull = -1;
+      for (const m of monsters) {
+        if (!m.alive) continue;
+        if (m.kind === 'minotaur') bull = m.cell;
+        else this.near.add(m.cell);
+      }
+      items.cells(this.loot);
+      const text = describeJunction(maze, cell, facing, { monsters: this.near, loot: this.loot, visited: this.visited, paint: paint.byCell, goal: this.goalField, minotaur: bull }, Math.random);
+      if (text) {
+        this.say(text);
+        this.told.set(cell, stats.time);
+        this.quiet = fresh ? 4.5 : 8;
+      }
+    }
+    this.visited.add(cell);
+    if (cell === this.plan.exit && !this.gateSeen && !this.ctx!.level.gate.opening) {
+      this.gateSeen = true;
+      this.say(player.keys ? 'The gate. One lock still holds.' : 'The gate, barred. Mark this place. You will want to find it again.', 6);
+      this.quiet = 6;
+    }
+  }
+
+  /** First-floor lessons, each given once, when it is useful. */
+  private teach(): void {
+    const { stats, player, paint, monsters, nav } = this.ctx!;
+    if (this.taught >= 5 || this.hud.speaking || !player.alive) return;
+    const next = (text: string, s = 6): void => {
+      this.say(text, s);
+      this.taught++;
+      this.quiet = s;
+    };
+    if (this.taught === 0 && stats.time > 0.8) next('Moss, moonlight, and walls too high to climb. Walk with W A S D, or hold the right mouse button. Shift to run.');
+    else if (this.taught === 1 && this.visited.size >= 2) next('Mark your way before you lose it. Press 1, 2 or 3 to paint an arrow, or face a wall and hold E to spray.', 7);
+    else if (this.taught === 2 && paint.marks.length > 0) next('That will glow in the dark. Roll the wheel to change colour.', 4.5);
+    else if (this.taught >= 1 && this.taught < 4 && monsters.some((m) => m.alive && nav[m.cell] >= 0 && nav[m.cell] <= 2 && m.root.visible)) {
+      this.taught = 4;
+      this.say('Bones, and not all of them are resting. Left click to shoot, hold R to aim. Space to dodge.', 6);
+      this.quiet = 6;
+      this.taught = 5;
+    }
+  }
+
+  private prompts(): void {
+    const { items, player, level } = this.ctx!;
+    const chest = player.alive ? items.nearChest(player.pos.x, player.pos.z) : null;
+    let text = chest ? '<kbd>F</kbd> Open the chest' : '';
+    if (!text && player.alive && player.hp <= 40 && player.medkits > 0) text = '<kbd>H</kbd> Use a medkit';
+    if (!text && !level.gate.opening && Math.hypot(player.pos.x - level.gate.x, player.pos.z - level.gate.z) < 2.4) {
+      text = this.spec.keys ? `The gate needs ${this.keysNeeded - player.keys} more brass key${this.keysNeeded - player.keys > 1 ? 's' : ''}` : 'The Minotaur wears the key';
+    }
+    this.hud.prompt(text);
+  }
+
+  /** Fireflies, dust or embers, depending on how deep you are. */
+  private motes(dt: number): void {
+    const t = THEMES[this.spec.id].motes;
+    this.mote += dt * t.rate;
+    const p = this.ctx!.player.pos;
+    while (this.mote > 1) {
+      this.mote--;
+      const a = Math.random() * Math.PI * 2;
+      const r = 2 + Math.random() * 13;
+      this.fx.emit(p.x + Math.cos(a) * r, 0.3 + Math.random() * 3.6, p.z + Math.sin(a) * r, 1, {
+        kind: 'glow', color: t.color, size: [0.04, 0.09], life: [2.5, 5], speed: 0.35, vel: [0, t.rise, 0], power: this.spec.id === 2 ? 0.5 : 2,
+      });
+    }
+  }
+
+  render(dt: number): void {
+    const u = this.post.grade.uniforms;
+    const p = this.ctx?.player;
+    u.uTime.value = shared.uTime.value % 100;
+    u.uPain.value = p?.pain ?? 0;
+    u.uLow.value = p && p.alive ? Math.max(0, 1 - p.hp / 35) : 0;
+    const grey = p && !p.alive ? 0.85 : 0;
+    u.uGrey.value += (grey - u.uGrey.value) * Math.min(1, dt * 1.5);
+    this.post.render(this.scene, this.camera);
+  }
+}

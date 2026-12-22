@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hollowhorn</title>
+  <meta name="claude:search" content="Hollowhorn is a playable 3D browser game: a third-person medieval dungeon crawler set in a torchlit labyrinth, made with three.js. Walk the maze, spray glowing paint on the walls to mark your way, shoot skeletons with a crossbow that has few bolts, find medkits, chests and keys, and beat the Minotaur on the third floor. Also called: maze game, corn maze game, labyrinth crawler, horror maze shooter." />
+  <meta name="description" content="A third-person labyrinth crawl. Leave a mark. Find the way out." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Hollowhorn" />
+  <meta property="og:description" content="They gave Theseus a thread. They gave you a flask of paint. A 3D dungeon crawl to play in your browser." />
+  <meta property="og:url" content="https://hollowhorn.netlify.app/" />
+  <meta property="og:image" content="https://hollowhorn.netlify.app/art/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="A hooded figure with a crossbow in a torchlit stone maze, a horned shape waiting in the fog" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/webp" href="./art/icon_paint.webp" />
+</head>
+<body>
+  <canvas id="view" tabindex="0"></canvas>
+
+  <div id="hud" hidden>
+    <div class="top">
+      <canvas id="compass" width="840" height="64"></canvas>
+      <div id="goal"></div>
+      <div id="boss" hidden><span>The Minotaur</span><div class="bar"><i></i><b></b></div></div>
+    </div>
+    <div id="cross"><svg viewBox="0 0 64 64"><circle class="arc" cx="32" cy="32" r="17" pathLength="1" /><circle class="dot" cx="32" cy="32" r="1.8" /><path class="hit" d="M20 20l6 6M44 20l-6 6M20 44l6-6M44 44l-6-6" /></svg></div>
+    <div id="hurtdir"><i></i></div>
+    <div id="prompt"></div>
+    <div id="voice" role="status"></div>
+    <div id="toasts"></div>
+    <div class="vitals">
+      <div class="gauge life"><i></i><b></b><span></span></div>
+      <div class="gauge breath"><i></i></div>
+    </div>
+    <div class="paints">
+      <div id="stencils"></div>
+      <div id="swatches"></div>
+    </div>
+    <div class="pack">
+      <div class="slot" id="s-key"><img src="./art/icon_key.webp" alt="Keys" /><span></span></div>
+      <div class="slot" id="s-map"><kbd>M</kbd><img src="./art/icon_map.webp" alt="Map scrolls" /><span></span></div>
+      <div class="slot" id="s-medkit"><kbd>H</kbd><img src="./art/icon_medkit.webp" alt="Medkits" /><span></span></div>
+      <div class="slot big" id="s-bolts"><img src="./art/icon_bolts.webp" alt="Bolts" /><span></span></div>
+    </div>
+  </div>
+
+  <section id="scroll" hidden><canvas width="1024" height="1024"></canvas></section>
+
+  <main id="screens">
+    <section id="loading" class="screen show"><div class="load"><h1>Hollowhorn</h1><div class="rule"><i></i></div><p>Lighting the torches</p></div></section>
+
+    <section id="title" class="screen">
+      <video src="./art/title.mp4" poster="./art/keyart.webp" muted loop playsinline></video>
+      <div class="menu">
+        <h1>Hollowhorn</h1>
+        <p class="tag">They gave Theseus a thread.<br />They gave you a flask of paint.</p>
+        <p class="touch">You need a mouse and keyboard to survive this. Come back on a computer.</p>
+        <button id="b-new">Enter the maze</button>
+        <button id="b-continue" hidden></button>
+        <button id="b-how">How to survive</button>
+      </div>
+    </section>
+
+    <section id="how" class="screen art" style="background-image: linear-gradient(#0a0705e0, #0a0705e0), url(./art/keyart.webp)">
+      <div class="sheet">
+        <h2>How to survive</h2>
+        <div class="moves">
+          <dl>
+            <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Walk</dd>
+            <dt><kbd>Right click</kbd> hold</dt><dd>Walk forward</dd>
+            <dt><kbd>Mouse</kbd></dt><dd>Look around</dd>
+            <dt><kbd>Shift</kbd></dt><dd>Sprint. It is loud.</dd>
+            <dt><kbd>Space</kbd></dt><dd>Dodge</dd>
+            <dt><kbd>Left click</kbd></dt><dd>Fire the crossbow</dd>
+            <dt><kbd>R</kbd> or <kbd>Middle click</kbd></dt><dd>Take aim, held</dd>
+            <dt><kbd>F</kbd></dt><dd>Open a chest, or use the knife</dd>
+          </dl>
+          <dl>
+            <dt><kbd>E</kbd> hold</dt><dd>Spray paint freehand</dd>
+            <dt><kbd>1</kbd> to <kbd>8</kbd></dt><dd>Stamp an arrow, cross, skull and so on</dd>
+            <dt><kbd>Wheel</kbd></dt><dd>Change colour</dd>
+            <dt><kbd>H</kbd></dt><dd>Use a medkit</dd>
+            <dt><kbd>M</kbd></dt><dd>Read a map scroll</dd>
+            <dt><kbd>C</kbd></dt><dd>Camera lock: recentre a resting view</dd>
+            <dt><kbd>Esc</kbd></dt><dd>Pause</dd>
+          </dl>
+        </div>
+        <p>Bolts are scarce, so pull missed ones out of the walls and break barrels for more. Paint never runs out. Aim for the head. A shield only covers the front.</p>
+        <button id="b-back">Back</button>
+      </div>
+    </section>
+
+    <section id="floor" class="screen black"><div class="card"><span></span><h2></h2><p></p></div></section>
+
+    <section id="pause" class="screen dim">
+      <div class="sheet narrow">
+        <h2>Paused</h2>
+        <button id="b-resume">Back into the maze</button>
+        <button id="b-restart">Restart this floor</button>
+        <button id="b-quit">Leave for the title screen</button>
+        <div class="sliders">
+          <label>Mouse speed<input type="range" id="r-sens" min="0.3" max="2.5" step="0.05" /></label>
+          <label>Sounds<input type="range" id="r-sfx" min="0" max="1.4" step="0.05" /></label>
+          <label>Music<input type="range" id="r-music" min="0" max="1" step="0.05" /></label>
+          <label class="tick">Camera lock<input type="checkbox" id="c-lock" /><span>Recentre a resting view</span></label>
+        </div>
+      </div>
+    </section>
+
+    <section id="dead" class="screen art" style="background-image: url(./art/death.webp)">
+      <div class="words"><h2>The maze keeps you</h2><p></p><button id="b-retry">Wake at the stairs</button><button id="b-dead-quit">Give up</button></div>
+    </section>
+
+    <section id="clear" class="screen dim">
+      <div class="trophy">
+        <canvas width="1024" height="1024"></canvas>
+        <div class="words"><h2></h2><dl></dl><button id="b-next">Go deeper</button></div>
+      </div>
+    </section>
+
+    <section id="won" class="screen art" style="background-image: url(./art/victory.webp)">
+      <div class="words"><h2>You walked out</h2><p>Nobody had, before. The marks you left are still on the walls, for whoever is next.</p><dl></dl><button id="b-again">Back to the title</button></div>
+    </section>
+  </main>
+  <div id="fade"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
