@@ -1,11 +1,11 @@
 import { url } from './assets';
 
 const SFX = ['barrel', 'bones', 'burst', 'cast', 'chest', 'crossbow', 'gate', 'heal', 'hit_bone', 'hit_stone', 'hoof', 'hurt', 'key', 'pickup', 'roar', 'smash',
-  'snarl', 'spray', 'step', 'swing', 'torch', 'amb1', 'amb2', 'amb3'] as const;
+  'snarl', 'spray', 'step', 'swing', 'torch', 'ring_hum', 'ring_charge', 'ring_jump', 'amb1', 'amb2', 'amb3'] as const;
 export type Sfx = (typeof SFX)[number];
-export type Music = 'title' | 'floor1' | 'floor2' | 'floor3';
+export type Music = 'title' | 'floor1' | 'floor2' | 'floor3' | 'victory';
 
-interface Loop {
+export interface Loop {
   gain: GainNode;
   stop(fade: number): void;
 }
@@ -223,9 +223,14 @@ export class Sound {
     if (buf && this.ctx) this.ambience = this.loop(buf, this.sfxBus, floor === 2 ? 0.7 : 0.42, 2, 2);
   }
 
+  /** Bring a held loop to a new loudness without a click. */
+  swell(loop: Loop, level: number, time = 0.15): void {
+    if (this.ctx) loop.gain.gain.setTargetAtTime(level, this.ctx.currentTime, time);
+  }
+
   /** A held loop such as the spray hiss. Returns a stopper. */
-  hold(name: Sfx, gain: number): Loop | null {
+  hold(name: Sfx, gain: number, fade = 0.25): Loop | null {
     const buf = this.buffers.get(name);
-    return buf && this.ctx ? this.loop(buf, this.sfxBus, gain, 0.25, 0.05) : null;
+    return buf && this.ctx ? this.loop(buf, this.sfxBus, gain, fade, 0.05) : null;
   }
 }

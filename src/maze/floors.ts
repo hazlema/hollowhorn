@@ -17,6 +17,8 @@ export interface FloorSpec {
   medkits: number;
   maps: number;
   chests: number;
+  /** Linked pairs of rune circles. */
+  rings: number;
   torchGap: number;
   roofed: boolean;
 }
@@ -31,7 +33,7 @@ export const FLOORS: readonly FloorSpec[] = [
     maze: { straightness: 0.4, braid: 0.45, chambers: 2 },
     keys: 1,
     monsters: { minion: 8, rogue: 2 },
-    bolts: 4, medkits: 2, maps: 1, chests: 3,
+    bolts: 4, medkits: 2, maps: 1, chests: 3, rings: 1,
     torchGap: 3, roofed: false,
   },
   {
@@ -43,7 +45,7 @@ export const FLOORS: readonly FloorSpec[] = [
     maze: { straightness: 0.3, braid: 0.4, chambers: 3 },
     keys: 2,
     monsters: { minion: 7, rogue: 4, warrior: 3, mage: 2 },
-    bolts: 6, medkits: 3, maps: 1, chests: 5,
+    bolts: 6, medkits: 3, maps: 1, chests: 5, rings: 1,
     torchGap: 3, roofed: true,
   },
   {
@@ -55,7 +57,7 @@ export const FLOORS: readonly FloorSpec[] = [
     maze: { straightness: 0.55, braid: 0.65, chambers: 5 },
     keys: 0,
     monsters: { minion: 5, rogue: 3, warrior: 3, mage: 3, minotaur: 1 },
-    bolts: 13, medkits: 6, maps: 2, chests: 6,
+    bolts: 13, medkits: 6, maps: 2, chests: 6, rings: 2,
     torchGap: 3, roofed: false,
   },
 ];

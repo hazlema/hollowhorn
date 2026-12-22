@@ -3,7 +3,7 @@ import { type Dir, Maze } from '../src/maze/maze';
 import { describeJunction, facingFromYaw, type Senses, sideOf } from '../src/maze/narrator';
 
 const blank = (m: Maze): Senses => ({
-  monsters: new Set(), loot: new Set(), visited: new Set(), paint: new Map(), goal: new Int16Array(m.size).fill(-1), minotaur: -1,
+  monsters: new Set(), loot: new Set(), rings: new Set(), visited: new Set(), paint: new Map(), goal: new Int16Array(m.size).fill(-1), minotaur: -1,
 });
 /** 3x3 maze with the middle cell open in the given directions. */
 function junction(open: Dir[]): Maze {
@@ -40,6 +40,12 @@ describe('narrator', () => {
     const end = junction([2]);
     expect(describeJunction(end, 4, 0, blank(end), () => 0)).toMatch(/three sides/);
     expect(describeJunction(end, 4, 2, blank(end), () => 0)).toBeNull();
+  });
+
+  it('hints at a rune circle nearby', () => {
+    const m = junction([0, 1, 2, 3]);
+    const t = describeJunction(m, 4, 0, { ...blank(m), rings: new Set([1]) }, () => 0)!;
+    expect(t).toContain('The air hums ahead');
   });
 
   it('warns about monsters and remembers your paint', () => {

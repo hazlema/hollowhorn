@@ -204,6 +204,18 @@ export class Player {
     } else if (this.knife <= 0) this.gesture('Hit_A', 1.7, 0.3);
   }
 
+  /** Be somewhere else at once, with a moment's grace on arrival. */
+  appear(x: number, z: number, yaw: number): void {
+    // The torch trails the hand, so take it along or its light would sweep across the maze.
+    this.torchLight.position.x += x - this.pos.x;
+    this.torchLight.position.z += z - this.pos.z;
+    this.pos.set(x, 0, z);
+    this.vel.set(0, 0, 0);
+    this.knock.set(0, 0);
+    this.yaw = yaw;
+    this.safe = 0.9;
+  }
+
   private hush(): void {
     this.hiss?.stop(0.12);
     this.hiss = null;

@@ -13,6 +13,7 @@ import { FLOORS, type FloorSpec } from './maze/floors';
 import { Maze } from './maze/maze';
 import { describeJunction, facingFromYaw } from './maze/narrator';
 import { type FloorPlan, populate } from './maze/populate';
+import { outward, type RingPair, type RingSpot } from './maze/rings';
 import type { Post } from './render/post';
 import type { Hud } from './ui/hud';
 import type { MapInfo } from './ui/map';
@@ -22,6 +23,7 @@ import { Items } from './world/items';
 import { Level } from './world/level';
 import { shared } from './world/light';
 import { Paint, STENCILS } from './world/paint';
+import { RING_COLORS, Rings } from './world/rings';
 import { Shots } from './world/shots';
 import { THEMES } from './world/themes';
 
@@ -51,7 +53,14 @@ export class Game {
 
   plan!: FloorPlan;
   private visited = new Set<number>();
-  private route: [number, number][] = [];
+  /** Where you walked. A null marks a jump between rune circles. */
+  private route: ([number, number] | null)[] = [];
+  private rings: Rings | null = null;
+  /** 1 as a rune circle takes you, fading to 0. */
+  private warp = 0;
+  /** Have you been through a circle yet this session? */
+  private leapt = false;
+  private ringSeen = false;
   private goalField: Int16Array = new Int16Array(0);
   private lastCell = -1;
   private quiet = 0;
@@ -99,6 +108,7 @@ export class Game {
     const player = new Player(this.assets, carry, { color: spec.id === 3 ? 0xffa060 : 0xffb070, power: spec.id === 1 ? 24 : 30 });
     const shots = new Shots(() => this.assets.mesh('bolt'));
     const items = new Items(this.assets, plan, spec.id === 1);
+    const rings = (this.rings = new Rings(plan, theme.fogDensity));
 
     const ctx: Ctx = (this.ctx = {
       assets: this.assets, sound: this.sound, fx: this.fx, spec, maze, level, paint, player, monsters: [], shots, items,
@@ -115,7 +125,7 @@ export class Game {
         this.hud.hit(head, dead);
       },
     });
-    player.ctx = shots.ctx = items.ctx = ctx;
+    player.ctx = shots.ctx = items.ctx = rings.ctx = ctx;
     player.pos.set(maze.centreX(plan.start) + Math.sin(plan.startYaw) * 1.4, 0, maze.centreZ(plan.start) + Math.cos(plan.startYaw) * 1.4);
     player.yaw = this.follow.yaw = plan.startYaw;
     this.follow.pitch = LEVEL;
@@ -123,7 +133,7 @@ export class Game {
     for (const p of plan.monsters) {
       ctx.monsters.push(p.kind === 'minotaur' ? new Minotaur(ctx, p.x, p.z, p.yaw) : new Monster(ctx, p.kind, KINDS[p.kind], p.x, p.z, p.yaw, p.asleep));
     }
-    this.scene.add(level.group, paint.mesh, player.root, player.torchLight, shots.group, items.group, ...ctx.monsters.map((m) => m.root));
+    this.scene.add(level.group, paint.mesh, player.root, player.torchLight, shots.group, items.group, rings.group, ...ctx.monsters.map((m) => m.root));
     this.scene.fog = new THREE.FogExp2(theme.fog, theme.fogDensity);
     this.scene.background = new THREE.Color(theme.fog);
     this.renderer.toneMappingExposure = theme.exposure;
@@ -138,6 +148,8 @@ export class Game {
     this.outcome = null;
     this.mapFor = 0;
     this.gateSeen = false;
+    this.ringSeen = false;
+    this.warp = 0;
     this.danger = 0;
     this.taught = floor === 0 ? 0 : 99;
     this.hud.reset();
@@ -157,6 +169,8 @@ export class Game {
     c.level.dispose();
     c.shots.dispose();
     c.items.dispose();
+    this.rings?.dispose();
+    this.rings = null;
     this.fx.clear();
     this.ctx = null;
     this.onMap?.(null);
@@ -167,6 +181,7 @@ export class Game {
     return {
       maze, marks: paint.marks, visited: this.visited, route: withMe ? [] : this.route, exit: this.plan.exit, start: this.plan.start,
       gate: level.gate, keys: items.items.filter((i) => i.kind === 'key'), chests: items.chests.filter((c) => !c.opened),
+      rings: this.plan.rings.map((r, i) => ({ ...r, color: RING_COLORS[i].hex })),
       me: withMe ? { x: player.pos.x, z: player.pos.z, yaw: this.follow.yaw } : undefined, title: this.spec.name,
     };
   }
@@ -264,6 +279,9 @@ export class Game {
 
     player.update(dt, this.input, this.follow);
     this.recentre.update(dt, this.input.dx, this.input.dy, { busy: player.busy || this.foe, walking: player.walking, facing: player.yaw }, this.follow);
+    this.warp = Math.max(0, this.warp - dt * 1.5);
+    const jump = this.rings!.update(dt);
+    if (jump) this.leap(jump.from, jump.to, jump.pair);
     const cell = player.cell;
     if (cell !== this.lastCell) this.arrive(cell);
     const last = this.route[this.route.length - 1];
@@ -297,6 +315,7 @@ export class Game {
     if (Math.abs(was - this.danger) > 0.0005) this.sound.mood(0.55 + 0.6 * this.danger, 0.4);
 
     this.quiet = Math.max(0, this.quiet - dt);
+    this.teachRing();
     this.teach();
     this.prompts();
     if (this.mapFor > 0) {
@@ -318,6 +337,31 @@ export class Game {
         for (const k of Object.keys(stats) as (keyof Stats)[]) this.total[k] += stats[k];
       }
     } else if (this.ending > 0 && (this.ending -= dt) <= 0) this.onEnd?.(this.outcome);
+  }
+
+  /** A rune circle takes you to its twin. */
+  private leap(from: RingSpot, to: RingSpot, pair: RingPair): void {
+    const { player, maze, monsters, after } = this.ctx!;
+    const yaw = outward(maze, to.cell, this.follow.yaw);
+    player.appear(to.x, to.z, yaw);
+    this.follow.cut(player.pos, maze, yaw, LEVEL);
+    this.recentre.reset();
+    this.route.push(null);
+    this.warp = 1;
+    this.fx.kick(0.45);
+    this.rings!.flare(from, to, pair);
+    // Two things can't stand in one place, and you are the one with the spell.
+    for (const m of [...monsters]) {
+      const dx = m.pos.x - to.x;
+      const dz = m.pos.z - to.z;
+      const d = Math.hypot(dx, dz);
+      if (m.alive && d < 1.5) m.hurt(80, d > 0.01 ? dx / d : Math.sin(yaw), d > 0.01 ? dz / d : Math.cos(yaw), false, true);
+    }
+    // Next step, once the maze knows where you are. It is not a quiet way to travel.
+    after(0, () => this.noise(to.cell, 4));
+    if (!this.leapt) this.say('The dark folds over, and opens somewhere else. Mark this place. The way back needs a moment to rekindle.', 7);
+    this.leapt = true;
+    this.quiet = 5;
   }
 
   private readMap(): void {
@@ -357,7 +401,7 @@ export class Game {
         else this.near.add(m.cell);
       }
       items.cells(this.loot);
-      const text = describeJunction(maze, cell, facing, { monsters: this.near, loot: this.loot, visited: this.visited, paint: paint.byCell, goal: this.goalField, minotaur: bull }, Math.random);
+      const text = describeJunction(maze, cell, facing, { monsters: this.near, loot: this.loot, rings: this.ringCells(), visited: this.visited, paint: paint.byCell, goal: this.goalField, minotaur: bull }, Math.random);
       if (text) {
         this.say(text);
         this.told.set(cell, stats.time);
@@ -370,6 +414,25 @@ export class Game {
       this.say(player.keys ? 'The gate. One lock still holds.' : 'The gate, barred. Mark this place. You will want to find it again.', 6);
       this.quiet = 6;
     }
+  }
+
+  /** Rune circles that are lit, for the narrator. */
+  private ringCells(): Set<number> {
+    return new Set(this.rings!.pairs.filter((p) => p.cold === 0).flatMap((p) => [p.a.cell, p.b.cell]));
+  }
+
+  /** Until you have used one, the first circle you see on a floor gets explained. */
+  private teachRing(): void {
+    if (this.leapt || this.ringSeen || this.hud.speaking) return;
+    const { player, maze } = this.ctx!;
+    const n = this.rings!.nearest(player.pos.x, player.pos.z);
+    if (!n || n.d > 11 || !maze.clear(player.pos.x, player.pos.z, n.spot.x, n.spot.z)) return;
+    // Only while it is on the screen.
+    const eye = this.camera.position;
+    if (Math.cos(Math.atan2(n.spot.x - eye.x, n.spot.z - eye.z) - this.follow.yaw) < 0.74) return;
+    this.ringSeen = true;
+    this.say('A circle of runes, still burning. Somewhere in the maze it has a twin. Stand inside and keep still.', 6.5);
+    this.quiet = 6.5;
   }
 
   /** First-floor lessons, each given once, when it is useful. */
@@ -424,6 +487,9 @@ export class Game {
     u.uTime.value = shared.uTime.value % 100;
     u.uPain.value = p?.pain ?? 0;
     u.uLow.value = p && p.alive ? Math.max(0, 1 - p.hp / 35) : 0;
+    u.uWarp.value = this.warp;
+    u.uDraw.value = this.rings?.charge ?? 0;
+    if (this.rings) (u.uRune.value as THREE.Color).copy(this.rings.tint);
     const grey = p && !p.alive ? 0.85 : 0;
     u.uGrey.value += (grey - u.uGrey.value) * Math.min(1, dt * 1.5);
     this.post.render(this.scene, this.camera);

@@ -6,6 +6,8 @@ export interface Senses {
   monsters: ReadonlySet<number>;
   /** Cells holding something worth picking up. */
   loot: ReadonlySet<number>;
+  /** Cells with a burning rune circle. */
+  rings: ReadonlySet<number>;
   visited: ReadonlySet<number>;
   /** Paint colour names by cell. */
   paint: ReadonlyMap<number, string>;
@@ -89,7 +91,7 @@ export function describeJunction(m: Maze, cell: number, facing: Dir, s: Senses, 
   }
 
   // One or two clues, most urgent first. The same clue on two sides is told once.
-  type Kind = 'bull' | 'paint' | 'bones' | 'loot' | 'prints' | 'goal';
+  type Kind = 'bull' | 'ring' | 'paint' | 'bones' | 'loot' | 'prints' | 'goal';
   const found = new Map<Kind, { where: string[]; extra?: string }>();
   const note = (k: Kind, where: string, extra?: string): void => {
     const f = found.get(k);
@@ -103,6 +105,7 @@ export function describeJunction(m: Maze, cell: number, facing: Dir, s: Senses, 
     const reach = beyond(m, cell, d, 4);
     if (s.minotaur >= 0 && beyond(m, cell, d, 6).includes(s.minotaur)) note('bull', w);
     else if (reach.some((c) => s.monsters.has(c))) note('bones', w);
+    if (reach.slice(0, 5).some((c) => s.rings.has(c))) note('ring', w);
     const paint = s.paint.get(next);
     if (paint) note('paint', w, paint);
     else if (s.visited.has(next)) note('prints', w);
@@ -111,13 +114,14 @@ export function describeJunction(m: Maze, cell: number, facing: Dir, s: Senses, 
   }
   const words: Record<Kind, (w: string, extra: string) => string> = {
     bull: (w) => pick([`Something vast is breathing ${w}.`, `The floor trembles ${w}.`]),
+    ring: (w) => pick([`The air hums ${w}.`, `Strange light moves on the stones ${w}.`]),
     paint: (w, c) => pick([`Your own ${c} paint glows ${w}.`, `You have marked the way ${w} in ${c}.`]),
     bones: (w) => pick([`Bones scrape on stone ${w}.`, `You hear dry teeth clicking ${w}.`, `Something shuffles ${w}.`]),
     loot: (w) => pick([`Something glints ${w}.`, `You catch a glimmer ${w}.`]),
     prints: (w) => `Your boot prints already lead ${w}.`,
     goal: (w) => `Your torch flame leans ${w}, as if drawn.`,
   };
-  const told = (['bull', 'paint', 'bones', 'loot', 'prints', 'goal'] as const)
+  const told = (['bull', 'ring', 'paint', 'bones', 'loot', 'prints', 'goal'] as const)
     .filter((k) => found.has(k))
     .slice(0, 2)
     .map((k) => words[k](list(found.get(k)!.where), found.get(k)!.extra ?? ''));

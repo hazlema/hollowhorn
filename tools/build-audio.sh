@@ -10,6 +10,8 @@ for f in "$raw"/sfx/*.mp3; do
   case $n in
     amb*|torch|spray) # loops: even loudness, stereo kept
       ffmpeg -v error -y -i "$f" -af "loudnorm=I=-20:TP=-2:LRA=9" -ar 44100 -b:a 96k "$out/$n.mp3" ;;
+    ring_hum) # a loop too, with its buzz rolled off so it can sit under everything
+      ffmpeg -v error -y -i "$f" -af "highshelf=f=700:g=-9,loudnorm=I=-20:TP=-2:LRA=9" -ar 44100 -b:a 96k "$out/$n.mp3" ;;
     *) # one-shots: cut leading silence, peak near full, mono for 3D placement
       peak=$(ffmpeg -hide_banner -i "$f" -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: \(.*\) dB/\1/p')
       gain=$(awk "BEGIN{print -1.5-($peak)}")

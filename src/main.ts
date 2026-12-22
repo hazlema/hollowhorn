@@ -210,7 +210,7 @@ async function boot(): Promise<void> {
       store.set('save', null);
       table($('#won dl'), total);
       sound.playAmbience(null);
-      sound.playMusic('title');
+      sound.playMusic('victory');
       show('won');
       return;
     }

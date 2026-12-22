@@ -1,6 +1,7 @@
 import type { Rng } from '../core/rng';
 import type { FloorSpec, MonsterKind } from './floors';
 import { CELL, type Dir, DIRS, DX, DZ, type Maze, opposite, WALL_T } from './maze';
+import type { RingSpot } from './rings';
 
 export type ItemKind = 'bolts' | 'medkit' | 'map' | 'key';
 export type PropKind = 'barrel' | 'crate' | 'keg' | 'crates' | 'rubble' | 'candles' | 'sword';
@@ -24,6 +25,7 @@ export interface FloorPlan {
   torches: (Placed & { dir: Dir; wall: number })[];
   tapestries: (Placed & { dir: Dir; wall: number; art: number })[];
   props: (Placed & { kind: PropKind })[];
+  rings: { a: RingSpot; b: RingSpot }[];
 }
 
 /** Yaw that makes something face along a direction, for models that look down +z. */
@@ -207,6 +209,33 @@ export function populate(m: Maze, spec: FloorSpec, rng: Rng): FloorPlan {
     });
   }
 
+  // Rune circles come last, so adding them moved nothing else. One of the first pair lies on your early
+  // rounds, its twin a long walk off. They keep clear of lairs, keys and the gate as far as the floor allows.
+  const rings: FloorPlan['rings'] = [];
+  const cells = Array.from({ length: m.size }, (_, c) => c);
+  const calm = m.distances([exit, ...lairs, ...items.filter((i) => i.kind === 'key').map((i) => i.cell)]);
+  const farthest = Math.max(...fromStart);
+  // Room to walk on, and for the camera to stand behind you.
+  const straight = (c: number): boolean => m.exits(c).some((d) => m.open(c, opposite(d)));
+  const spot = (c: number): RingSpot => ({ cell: c, x: m.centreX(c), z: m.centreZ(c) });
+  for (let i = 0; i < spec.rings; i++) {
+    for (const slack of [3, 2, 1]) {
+      const others = rings.flatMap((r) => [r.a.cell, r.b.cell]);
+      const apart = others.length ? m.distances(others) : null;
+      const free = cells.filter((c) => !used.has(c) && calm[c] >= slack && fromStart[c] >= 3 && straight(c) && (!apart || apart[c] >= slack));
+      const pairs = rng.shuffle(free.filter((c) => i > 0 || fromStart[c] <= farthest * 0.45)).flatMap((a) => {
+        const walk = m.distances(a);
+        const far = free.filter((c) => walk[c] >= Math.max(spec.w * 0.7, Math.max(...walk) * 0.6));
+        return far.length ? [{ a, b: rng.pick(far) }] : [];
+      });
+      if (!pairs.length) continue;
+      rings.push({ a: spot(pairs[0].a), b: spot(pairs[0].b) });
+      used.add(pairs[0].a).add(pairs[0].b);
+      break;
+    }
+  }
+  const underfoot = new Set(rings.flatMap((r) => [r.a.cell, r.b.cell]));
+
   const startYaw = yawOf(m.exits(start)[0] ?? 0);
-  return { start, startYaw, exit, gateDir, gateWall, items, chests, monsters, torches, tapestries, props };
+  return { start, startYaw, exit, gateDir, gateWall, items, chests, monsters, torches, tapestries, props: props.filter((p) => !underfoot.has(p.cell)), rings };
 }

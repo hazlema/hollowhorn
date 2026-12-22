@@ -108,6 +108,65 @@ export class TorchMap {
   }
 }
 
+/** A light on the floor that belongs to one of two colour groups. */
+export interface Glow {
+  x: number;
+  z: number;
+  group: number;
+}
+const GLOW_REACH = 8.5;
+
+/**
+ * Coloured light from the rune circles, baked like the torches so it stops at walls. Red holds the first
+ * group's brightness and green the second's, so either can flare or die by changing one uniform.
+ */
+export class GlowMap {
+  readonly texture: THREE.DataTexture;
+  private readonly data: Uint16Array;
+  private readonly tw: number;
+  private readonly th: number;
+
+  constructor(private readonly maze: Maze, private readonly glows: readonly Glow[]) {
+    this.tw = maze.w * RES;
+    this.th = maze.h * RES;
+    this.data = new Uint16Array(this.tw * this.th * 2);
+    this.texture = new THREE.DataTexture(this.data, this.tw, this.th, THREE.RGFormat, THREE.HalfFloatType);
+    this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
+    this.bake();
+  }
+
+  bake(): void {
+    const { maze, tw, th, data } = this;
+    const step = CELL / RES;
+    const raw = new Float32Array(data.length);
+    for (const g of this.glows) {
+      const bx = Math.min(tw, Math.ceil((g.x + GLOW_REACH) / step));
+      const bz = Math.min(th, Math.ceil((g.z + GLOW_REACH) / step));
+      for (let z = Math.max(0, Math.floor((g.z - GLOW_REACH) / step)); z < bz; z++) {
+        for (let x = Math.max(0, Math.floor((g.x - GLOW_REACH) / step)); x < bx; x++) {
+          const px = (x + 0.5) * step;
+          const pz = (z + 0.5) * step;
+          const d = Math.hypot(g.x - px, g.z - pz);
+          if (d > GLOW_REACH) continue;
+          // The circle is wide, so its shadows are soft.
+          let vis = 0;
+          const ox = d > 0.01 ? (-(g.z - pz) / d) * 0.6 : 0;
+          const oz = d > 0.01 ? ((g.x - px) / d) * 0.6 : 0;
+          for (let k = -2; k <= 2; k++) if (maze.clear(px, pz, g.x + ox * k, g.z + oz * k)) vis++;
+          const f = 1 - d / GLOW_REACH;
+          raw[(z * tw + x) * 2 + g.group] += ((vis / 5) * f * f) / (0.7 + d * d * 0.12);
+        }
+      }
+    }
+    for (let i = 0; i < raw.length; i++) data[i] = THREE.DataUtils.toHalfFloat(raw[i]);
+    this.texture.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.texture.dispose();
+  }
+}
+
 /** Uniforms shared by every lit material in the maze. */
 export const shared = {
   uTorchMap: { value: null as THREE.Texture | null },
@@ -118,6 +177,10 @@ export const shared = {
   /** Where your torch is, and the light it bounces off everything close by. */
   uHero: { value: new THREE.Vector3() },
   uBounce: { value: new THREE.Color(0, 0, 0) },
+  /** Light from the rune circles, and how strongly each pair burns right now. */
+  uGlowMap: { value: null as THREE.Texture | null },
+  uGlowA: { value: new THREE.Color(0, 0, 0) },
+  uGlowB: { value: new THREE.Color(0, 0, 0) },
 };
 
 const VERT_HEAD = /* glsl */ `
@@ -140,6 +203,9 @@ uniform vec3 uTorchColor;
 uniform vec3 uRim;
 uniform vec3 uHero;
 uniform vec3 uBounce;
+uniform sampler2D uGlowMap;
+uniform vec3 uGlowA;
+uniform vec3 uGlowB;
 uniform float uTime;
 `;
 const FRAG_BODY = /* glsl */ `
@@ -168,6 +234,13 @@ const FRAG_BODY = /* glsl */ `
   float wrap = dot(wn, tl) * 0.5 + 0.5;
   float fall = exp(-pow((vTW.y - 2.5) / 3.0, 2.0));
   reflectedLight.directDiffuse += diffuseColor.rgb * uTorchColor * tm.b * flick * wrap * wrap * fall;
+  // Rune light comes up from the floor.
+  vec2 gm = texture2D(uGlowMap, tp / uMazeSize).rg;
+  vec3 rune = (gm.r * uGlowA + gm.g * uGlowB) * exp(-max(0.0, vTW.y) * 0.5);
+  #ifndef MAZE_STONE
+    rune *= 0.75 - 0.4 * wn.y;
+  #endif
+  reflectedLight.directDiffuse += (diffuseColor.rgb * 0.85 + 0.03) * rune;
   float hd = distance(vTW, uHero);
   reflectedLight.indirectDiffuse += diffuseColor.rgb * uBounce * exp(-hd * 0.24) * (0.75 + 0.25 * wn.y);
   #ifdef MAZE_STONE

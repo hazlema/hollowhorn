@@ -5,7 +5,7 @@ import { Rng } from '../core/rng';
 import type { FloorSpec } from '../maze/floors';
 import { CELL, type Dir, DX, DZ, type Maze, opposite, PILLAR, WALL_H, WALL_T } from '../maze/maze';
 import { type FloorPlan, type PropKind, yawOf } from '../maze/populate';
-import { type Lamp, litBy, shared, TorchMap } from './light';
+import { GlowMap, type Lamp, litBy, shared, TorchMap } from './light';
 import { color, type Theme, THEMES } from './themes';
 
 const PROP_MODEL: Record<PropKind, { model: PropName; scale: number; radius: number; breaks: boolean }> = {
@@ -137,6 +137,7 @@ export class Level {
   readonly group = new THREE.Group();
   readonly theme: Theme;
   readonly torchMap: TorchMap;
+  private readonly glowMap: GlowMap;
   readonly props: Prop[] = [];
   readonly gate = { x: 0, z: 0, nx: 0, nz: 0, open: 0, opening: false };
   readonly moon: THREE.DirectionalLight | null = null;
@@ -173,6 +174,9 @@ export class Level {
     this.torchMap = new TorchMap(maze, lamps);
     this.owned.push(this.torchMap);
     shared.uTorchMap.value = this.torchMap.texture;
+    this.glowMap = new GlowMap(maze, plan.rings.flatMap((r, group) => [r.a, r.b].map((s) => ({ x: s.x, z: s.z, group }))));
+    this.owned.push(this.glowMap);
+    shared.uGlowMap.value = this.glowMap.texture;
     shared.uMazeSize.value.set(maze.w * CELL, maze.h * CELL);
     shared.uTorchColor.value.set(theme.torch).multiplyScalar(theme.torchPower);
     shared.uRim.value.set(theme.rim);
@@ -489,6 +493,7 @@ export class Level {
     });
     this.hangings.get(id)?.removeFromParent();
     this.torchMap.bake(p);
+    this.glowMap.bake();
     return true;
   }
 

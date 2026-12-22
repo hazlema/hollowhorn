@@ -37,6 +37,14 @@ export class Follow {
     this.pitch = Math.max(-0.95, Math.min(0.72, this.pitch - dy * k));
   }
 
+  /** Cut to a new place instead of gliding there. */
+  cut(at: THREE.Vector3, maze: Maze, yaw: number, pitch: number): void {
+    this.yaw = yaw;
+    this.pitch = pitch;
+    // A whole second in one step settles every easing. Twice, because the shoulder depends on the distance.
+    for (let i = 0; i < 2; i++) this.update(1, at, maze, false, 0, 0, 0);
+  }
+
   update(dt: number, at: THREE.Vector3, maze: Maze, aiming: boolean, speed: number, shake: number, time: number): void {
     this.zoom += ((aiming ? 1 : 0) - this.zoom) * Math.min(1, dt * 11);
     const z = this.zoom;

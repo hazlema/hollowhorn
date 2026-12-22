@@ -21,6 +21,10 @@ A third-person labyrinth crawl in three.js. Three floors, a flask of glowing pai
 
 **The Labyrinth.** It charges. Stand in front of a wall and it might make you a door.
 
+![Standing in a glowing pink rune circle as the Minotaur charges, a bull's face carved in the wall](docs/screenshots/circle.jpg)
+
+**Rune circles** come in pairs. Stand still in one for a second and you step out of its twin, somewhere else in the maze. A blow breaks the spell, both go cold for a few seconds afterwards, and arriving is loud.
+
 ## Run it yourself
 
 ```sh
@@ -54,11 +58,11 @@ You need a mouse, a keyboard and a browser with WebGL 2.
 
 ## How it fits together
 
-- `src/maze` is pure logic with no rendering: generating mazes, ray casts, what goes where on a floor, and the narrator's descriptions. The tests cover this, plus the camera lock.
-- `src/world` draws a floor: walls, baked torchlight, paint, pickups, projectiles, particles.
+- `src/maze` is pure logic with no rendering: generating mazes, ray casts, what goes where on a floor, the rules of the rune circles, and the narrator's descriptions. The tests cover this, plus the camera lock.
+- `src/world` draws a floor: walls, baked torchlight, paint, rune circles, pickups, projectiles, particles.
 - `src/actors` holds the player, camera, skeletons and Minotaur.
 - `src/game.ts` runs one floor. `src/main.ts` handles menus, saving and the frame loop.
-- Floor size, monsters and supplies are set in `src/maze/floors.ts`. Colours and light are in `src/world/themes.ts`.
+- Floor size, monsters, supplies and rune circles are set in `src/maze/floors.ts`. Colours and light are in `src/world/themes.ts`.
 
 Add `?seed=123` to the address to get the same mazes every time. `?test` exposes the game to scripts and stops the clock.
 

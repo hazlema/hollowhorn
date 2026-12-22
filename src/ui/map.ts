@@ -5,12 +5,14 @@ export interface MapInfo {
   maze: Maze;
   marks: readonly Mark[];
   visited: ReadonlySet<number>;
-  route: readonly [number, number][];
+  /** Null where you jumped between rune circles. */
+  route: readonly ([number, number] | null)[];
   exit: number;
   start: number;
   gate: { x: number; z: number };
   keys: readonly { x: number; z: number }[];
   chests: readonly { x: number; z: number }[];
+  rings: readonly { a: { x: number; z: number }; b: { x: number; z: number }; color: number }[];
   me?: { x: number; z: number; yaw: number };
   title: string;
 }
@@ -63,10 +65,38 @@ export function drawMap(canvas: HTMLCanvasElement, parchment: CanvasImageSource,
     g.lineWidth = 3.2;
     g.setLineDash([9, 8]);
     g.beginPath();
-    o.route.forEach(([x, z], i) => (i ? g.lineTo(X(x), Y(z)) : g.moveTo(X(x), Y(z))));
+    let pen = false;
+    for (const p of o.route) {
+      if (p && pen) g.lineTo(X(p[0]), Y(p[1]));
+      else if (p) g.moveTo(X(p[0]), Y(p[1]));
+      pen = !!p;
+    }
     g.stroke();
     g.setLineDash([]);
   }
+
+  // Twin circles, tied together by a thread.
+  for (const r of o.rings) {
+    const [ax, ay, bx, by] = [X(r.a.x), Y(r.a.z), X(r.b.x), Y(r.b.z)];
+    g.strokeStyle = `#${r.color.toString(16).padStart(6, '0')}`;
+    g.lineWidth = 2.5;
+    g.globalAlpha = 0.55;
+    g.setLineDash([2, 9]);
+    g.beginPath();
+    g.moveTo(ax, ay);
+    // Bowed, so it isn't taken for a wall.
+    g.quadraticCurveTo((ax + bx) / 2 + (by - ay) * 0.18, (ay + by) / 2 - (bx - ax) * 0.18, bx, by);
+    g.stroke();
+    g.setLineDash([]);
+    g.globalAlpha = 0.95;
+    for (const [x, y] of [[ax, ay], [bx, by]]) for (const [q, w] of [[14, 4.5], [7, 3]]) {
+      g.lineWidth = w;
+      g.beginPath();
+      g.arc(x, y, q, 0, 7);
+      g.stroke();
+    }
+  }
+  g.globalAlpha = 1;
 
   for (const k of o.marks) {
     const x = X(k.x);
