@@ -56,9 +56,9 @@ You need a browser with WebGL 2, and either a keyboard and mouse or a controller
 | Shift | Press in the left stick | Sprint (loud, and it wakes things) |
 | Space | A | Dodge |
 | Left click | RT | Fire |
-| Hold R or middle click | LT | Aim |
+| Hold R | LT | Aim |
 | F | X | Open a chest, use the knife, or break a false wall |
-| Hold E | RB | Spray paint freehand |
+| Hold middle click or E | RB | Spray paint freehand |
 | 1 to 8 | LB, with ◄ ► to choose | Stamp: left, ahead, right, cross, skull, ring, eye, riddle |
 | Mouse wheel | ▲ ▼ | Paint colour |
 | H, M | B, Y | Use a medkit, read a map scroll |

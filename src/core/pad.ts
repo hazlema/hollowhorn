@@ -16,7 +16,7 @@ export interface PadSource {
 
 /** Which key each button stands in for. */
 export const PAD_CODES: Partial<Record<PadButton, string>> = {
-  a: 'Space', b: 'KeyH', x: 'KeyF', y: 'KeyM', rb: 'KeyE', lt: 'Mouse1', rt: 'Mouse0', r3: 'KeyC', back: 'KeyP',
+  a: 'Space', b: 'KeyH', x: 'KeyF', y: 'KeyM', rb: 'KeyE', lt: 'KeyR', rt: 'Mouse0', r3: 'KeyC', back: 'KeyP',
 };
 
 const NAMES: Record<Brand, Record<PadButton, string>> = {

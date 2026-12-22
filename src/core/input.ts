@@ -72,7 +72,8 @@ export class Input {
     });
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      if (this.active) this.wheel += Math.sign(e.deltaY);
+      // Pressing the wheel to spray often rolls it a notch, and that must not change the colour.
+      if (this.active && !this.down.has('Mouse1')) this.wheel += Math.sign(e.deltaY);
     }, { passive: false });
     document.addEventListener('pointerlockchange', () => {
       if (!this.locked) {
@@ -164,7 +165,7 @@ export class Input {
       const b = (Object.keys(PAD_CODES) as PadButton[]).find((k) => PAD_CODES[k] === code);
       if (b) return buttonName(b, this.brand);
     }
-    return { Mouse0: 'Left click', Mouse1: 'R', ShiftLeft: 'Shift', Escape: 'Esc' }[code] ?? code.replace(/^(Key|Digit)/, '');
+    return { Mouse0: 'Left click', ShiftLeft: 'Shift', Escape: 'Esc' }[code] ?? code.replace(/^(Key|Digit)/, '');
   }
 
   /** The name of a controller button. */

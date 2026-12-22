@@ -338,15 +338,17 @@ export class Player {
     }
 
     const busy = this.roll > 0 || this.knife > 0 || this.heal > 0;
-    this.aiming = input.held('KeyR', 'Mouse1') && !busy;
+    this.aiming = input.held('KeyR') && !busy;
     const aim = cam.aim(maze, this.ctx.monsters, this.pos, 60, spec.roofed);
     const reach = aim.hit ? Math.hypot(aim.hit.x - this.pos.x, aim.hit.y - 1.3, aim.hit.z - this.pos.z) : 99;
     this.canPaint = !!aim.hit && aim.hit.kind !== 'ceiling' && reach < SPRAY_REACH;
 
     // Paint.
     this.spraying = false;
+    // A quick click can be over before the frame is.
+    const nozzle = input.held('KeyE', 'Mouse1') || input.pressed('KeyE', 'Mouse1');
     if (input.wheel) this.setColor(this.color + input.wheel);
-    if (input.held('KeyE') && !busy) {
+    if (nozzle && !busy) {
       this.stanceFor = Math.max(this.stanceFor, 0.35);
       if (this.hold !== 'flask') this.take('flask');
       if (aim.hit && this.canPaint) {
@@ -384,7 +386,7 @@ export class Player {
       this.loaded = 1 - Math.max(0, this.reload) / reloadTime(this.relics);
     } else this.loaded = 1;
     const trigger = input.pressed('Mouse0') || (input.held('Mouse0') && this.bolts > 0);
-    if (trigger && !busy && !input.held('KeyE')) {
+    if (trigger && !busy && !nozzle) {
       this.stanceFor = 1.1;
       if (this.bolts > 0 && this.hold !== 'bow') this.take('bow');
       if (this.bolts <= 0) {
@@ -459,7 +461,7 @@ export class Player {
       if (this.tired <= 0) this.stamina = Math.min(100, this.stamina + dt * (ml > 0 ? 16 : 26));
     }
     this.stanceFor = Math.max(0, this.stanceFor - dt);
-    const stance = this.aiming || this.spraying || this.stanceFor > 0 || input.held('KeyE');
+    const stance = this.aiming || this.spraying || this.stanceFor > 0 || nozzle;
     this.stance += ((stance ? 1 : 0) - this.stance) * Math.min(1, dt * 12);
     if (!stance && this.hold === 'flask' && this.act <= 0) this.take('bow');
     if (this.knife <= 0 && this.hold === 'knife' && this.act <= 0) this.take('bow');

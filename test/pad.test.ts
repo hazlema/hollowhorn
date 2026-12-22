@@ -80,11 +80,14 @@ describe('controller', () => {
 
 describe('playing with a controller', () => {
   let input: Input;
+  let view: EventTarget;
   beforeEach(() => {
     const win = new EventTarget();
     vi.stubGlobal('addEventListener', win.addEventListener.bind(win));
+    vi.stubGlobal('dispatchEvent', win.dispatchEvent.bind(win));
     vi.stubGlobal('document', new EventTarget());
-    input = new Input(new EventTarget() as HTMLElement);
+    view = new EventTarget();
+    input = new Input(view as HTMLElement);
     input.enabled = true;
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -92,11 +95,27 @@ describe('playing with a controller', () => {
   it('stands in for the keys', () => {
     input.poll([pad(['rt', 'lt', 'x'], [0, -1, 1, 0])], DT);
     expect(input.held('Mouse0')).toBe(true);
-    expect(input.held('Mouse1')).toBe(true);
+    expect(input.held('KeyR')).toBe(true);
+    // The middle mouse button sprays. The trigger that aims must not.
+    expect(input.held('Mouse1')).toBe(false);
     expect(input.pressed('KeyF')).toBe(true);
     expect(input.walkY).toBeCloseTo(1);
     expect(input.dx).toBeGreaterThan(10);
     expect(input.device).toBe('pad');
+  });
+
+  it('keeps the colour while the wheel is pressed, since pressing often rolls it a notch', () => {
+    input.loose = true;
+    const roll = (): boolean => view.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: 100 }));
+    roll();
+    expect(input.wheel).toBe(1);
+    input.endFrame();
+    view.dispatchEvent(Object.assign(new Event('mousedown'), { button: 1 }));
+    roll();
+    expect([input.held('Mouse1'), input.wheel]).toEqual([true, 0]);
+    dispatchEvent(Object.assign(new Event('mouseup'), { button: 1 }));
+    roll();
+    expect([input.held('Mouse1'), input.wheel]).toEqual([false, 1]);
   });
 
   it('stamps the shape chosen on the d-pad, all the way round', () => {

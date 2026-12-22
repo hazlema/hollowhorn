@@ -560,11 +560,11 @@ export class Game {
       this.quiet = s;
     };
     if (this.taught === 0 && stats.time > 0.8) next(`Moss, moonlight, and walls too high to climb. ${pad ? 'Walk with the left stick, and press it in to run.' : 'Walk with W A S D, or hold the right mouse button. Shift to run.'}`);
-    else if (this.taught === 1 && this.visited.size >= 2) next(`Mark your way before you lose it. ${pad ? `Press ${key('Digit1')} to paint an arrow` : 'Press 1, 2 or 3 to paint an arrow'}, or face a wall and hold ${key('KeyE')} to spray.`, 7);
-    else if (this.taught === 2 && paint.marks.length > 0) next(`That will glow in the dark. ${pad ? 'The d-pad changes the colour and the shape.' : 'Roll the wheel to change colour.'}`, 4.5);
+    else if (this.taught === 1 && this.visited.size >= 2) next(`Mark your way before you lose it. ${pad ? `Press ${key('Digit1')} to paint an arrow` : 'Press 1, 2 or 3 to paint an arrow'}, or face a wall and hold ${pad ? key('KeyE') : 'E or the mouse wheel'} to spray.`, 7);
+    else if (this.taught === 2 && paint.marks.length > 0) next(`That will glow in the dark. ${pad ? 'The d-pad changes the colour and the shape.' : 'Roll the wheel to change colour, and press it to spray.'}`, 4.5);
     else if (this.taught >= 1 && this.taught < 4 && monsters.some((m) => m.alive && nav[m.cell] >= 0 && nav[m.cell] <= 2 && m.root.visible)) {
       this.taught = 4;
-      this.say(`Bones, and not all of them are resting. ${key('Mouse0')} to shoot, hold ${key('Mouse1')} to aim. ${key('Space')} to dodge.`, 6);
+      this.say(`Bones, and not all of them are resting. ${key('Mouse0')} to shoot, hold ${key('KeyR')} to aim. ${key('Space')} to dodge.`, 6);
       this.quiet = 6;
       this.taught = 5;
     }
