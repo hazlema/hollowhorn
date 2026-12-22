@@ -38,6 +38,7 @@ export class Game {
   private readonly blobs = new Blobs();
   ctx: Ctx | null = null;
   floor = 0;
+  seed = 0;
   /** What you carried in, so a death puts you back at the stairs with it. */
   entry: Carry = freshCarry();
   /** Whole run, for the last screen. */
@@ -97,6 +98,7 @@ export class Game {
   async enter(floor: number, carry: Carry, seed: number): Promise<void> {
     this.leave();
     this.floor = floor;
+    this.seed = seed;
     this.entry = { ...carry };
     const spec = this.spec;
     const theme = THEMES[spec.id];

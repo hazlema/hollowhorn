@@ -16,7 +16,8 @@ export class Input {
       if (e.repeat) return;
       if (this.enabled && ['Space', 'Tab', 'KeyF', 'KeyE', 'KeyQ', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
       this.down.add(e.code);
-      this.hit.add(e.code);
+      // A tap in a menu is not for the game, or it would go off the moment you return.
+      if (this.enabled) this.hit.add(e.code);
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));
     addEventListener('blur', () => this.down.clear());

@@ -54,6 +54,7 @@ You need a mouse, a keyboard and a browser with WebGL 2.
 | Mouse wheel | Paint colour |
 | H, M | Use a medkit, read a map scroll |
 | C | Camera lock on or off: after a second without mouse movement, the view eases back level and behind you |
+| P | Save a picture. The file name holds the maze's seed and where you stood |
 | Esc | Pause |
 
 ## How it fits together

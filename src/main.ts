@@ -13,6 +13,7 @@ import { FLOORS } from './maze/floors';
 import { Post } from './render/post';
 import { Hud, stencilIcons } from './ui/hud';
 import { drawMap } from './ui/map';
+import { photoName, savePhoto } from './ui/photo';
 
 const $ = <T extends HTMLElement = HTMLElement>(q: string): T => document.querySelector<T>(q)!;
 const params = new URLSearchParams(location.search);
@@ -149,6 +150,13 @@ async function boot(): Promise<void> {
     if (e.code === 'Escape' && !input.locked && game.running) pause();
   });
 
+  /** Taking a picture with the system's own tool steals the focus, and that opens the pause menu. */
+  const photo = async (): Promise<void> => {
+    const { pos } = game.ctx!.player;
+    const ok = await savePhoto(canvas, photoName({ floor: game.floor, seed: game.seed, x: pos.x, z: pos.z, yaw: game.follow.yaw, pitch: game.follow.pitch }));
+    hud.toast(ok ? 'Picture saved to your downloads' : 'The picture could not be saved');
+  };
+
   const enter = async (floor: number, carry: Carry, seed = params.has('seed') ? Number(params.get('seed')) : Math.floor(Math.random() * 2 ** 31)): Promise<void> => {
     game.running = input.enabled = false;
     await fade(true);
@@ -264,6 +272,7 @@ async function boot(): Promise<void> {
       if (post.adapt(real)) game.resize();
       game.step(Math.min(real, 1 / 20));
       game.render(real);
+      if (input.pressed('KeyP')) void photo();
       input.endFrame();
     }
   });

@@ -185,6 +185,9 @@ export const shared = {
 
 const VERT_HEAD = /* glsl */ `
 varying vec3 vTW;
+#ifdef MAZE_FIXTURE
+  varying float vNear;
+#endif
 `;
 const VERT_BODY = /* glsl */ `
 {
@@ -193,6 +196,11 @@ const VERT_BODY = /* glsl */ `
     tw = instanceMatrix * tw;
   #endif
   vTW = (modelMatrix * tw).xyz;
+  #ifdef MAZE_FIXTURE
+    vec3 mid = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    mid.y += clamp(cameraPosition.y - mid.y, -0.3, 1.0);
+    vNear = smoothstep(0.75, 1.35, distance(cameraPosition, mid));
+  #endif
 }
 `;
 const FRAG_HEAD = /* glsl */ `
@@ -207,9 +215,16 @@ uniform sampler2D uGlowMap;
 uniform vec3 uGlowA;
 uniform vec3 uGlowB;
 uniform float uTime;
+#ifdef MAZE_FIXTURE
+  varying float vNear;
+#endif
 `;
 const FRAG_BODY = /* glsl */ `
 {
+  #ifdef MAZE_FIXTURE
+    // Dissolve before the camera ends up inside it.
+    if (vNear <= 0.999 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+  #endif
   #ifdef MAZE_HERO
     // Whoever carries the torch stands right next to it, so take the glare off.
     reflectedLight.directDiffuse *= 0.5;
@@ -255,11 +270,12 @@ const FRAG_BODY = /* glsl */ `
 }
 `;
 
-type Look = 'stone' | 'thing' | 'being' | 'hero';
+/** A fixture hangs on a wall at head height, where the camera can pass right through it. */
+type Look = 'stone' | 'thing' | 'fixture' | 'being' | 'hero';
 
 /** Teach a standard material to receive the baked torchlight. */
 export function litBy<T extends THREE.MeshStandardMaterial>(mat: T, look: Look): T {
-  mat.defines = { ...mat.defines, ...(look === 'stone' ? { MAZE_STONE: '' } : {}), ...(look === 'being' || look === 'hero' ? { MAZE_RIM: '' } : {}), ...(look === 'hero' ? { MAZE_HERO: '' } : {}) };
+  mat.defines = { ...mat.defines, ...(look === 'stone' ? { MAZE_STONE: '' } : {}), ...(look === 'fixture' ? { MAZE_FIXTURE: '' } : {}), ...(look === 'being' || look === 'hero' ? { MAZE_RIM: '' } : {}), ...(look === 'hero' ? { MAZE_HERO: '' } : {}) };
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
     s.vertexShader = s.vertexShader

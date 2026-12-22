@@ -12,7 +12,7 @@ export interface CharacterProto {
 }
 export interface PropProto {
   geometry: THREE.BufferGeometry;
-  material: THREE.Material;
+  material: THREE.MeshStandardMaterial;
 }
 
 const CHARACTERS = ['rogue', 'bull', 'skeleton_minion', 'skeleton_rogue', 'skeleton_warrior', 'skeleton_mage'] as const;
@@ -121,7 +121,7 @@ function tidy(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
 function flatten(scene: THREE.Object3D): PropProto {
   scene.updateMatrixWorld(true);
   const parts: THREE.BufferGeometry[] = [];
-  let material: THREE.Material | null = null;
+  let material: THREE.MeshStandardMaterial | null = null;
   scene.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const g = toFloat(o.geometry as THREE.BufferGeometry);

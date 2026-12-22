@@ -69,6 +69,7 @@ const FLAME_VERT = /* glsl */ `
 varying vec2 vUv;
 varying float vSeed;
 varying float vDist;
+varying float vNear;
 void main() {
   vUv = uv;
   vec3 c = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -77,6 +78,9 @@ void main() {
   vDist = length(toCam);
   vec3 right = normalize(vec3(toCam.z, 0.0, -toCam.x));
   float s = length(instanceMatrix[0].xyz);
+  // The camera can brush past a torch. Die away before the flame fills the lens.
+  vec3 heart = c + vec3(0.0, clamp(toCam.y, 0.0, 0.6 * s), 0.0);
+  vNear = smoothstep(0.5 * s, 1.1 * s, distance(cameraPosition, heart));
   vec3 w = c + right * position.x * s + vec3(0.0, position.y * s, 0.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
@@ -88,6 +92,7 @@ uniform float uFog;
 varying vec2 vUv;
 varying float vSeed;
 varying float vDist;
+varying float vNear;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -108,7 +113,7 @@ void main() {
   float halo = exp(-dot(g, g) * 5.0) * 0.16;
   float fade = exp(-pow(vDist * uFog * 0.8, 2.0));
   float edge = smoothstep(1.0, 0.75, abs(vUv.x * 2.0 - 1.0)) * smoothstep(0.0, 0.08, vUv.y);
-  gl_FragColor = vec4((col * a + uCool * halo * edge) * fade, 1.0);
+  gl_FragColor = vec4((col * a + uCool * halo * edge) * fade * vNear, 1.0);
 }`;
 
 const GATE_FRAG = /* glsl */ `
@@ -389,7 +394,9 @@ export class Level {
       ...this.plan.torches.map((t) => ({ x: t.x, z: t.z, yaw: t.yaw })),
       ...gateTorches.map((g) => ({ x: g.x, z: g.z, yaw: Math.atan2(this.gate.nx, this.gate.nz) })),
     ];
-    const mesh = new THREE.InstancedMesh(p.geometry, p.material, all.length);
+    const iron = litBy(p.material.clone(), 'fixture');
+    this.owned.push(iron);
+    const mesh = new THREE.InstancedMesh(p.geometry, iron, all.length);
     all.forEach((t, i) => mesh.setMatrixAt(i, place(t.x, 2.35, t.z, t.yaw, 0.95)));
     mesh.computeBoundingSphere();
     this.torchMesh = mesh;
