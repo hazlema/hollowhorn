@@ -23,7 +23,8 @@ interface Fireball {
   live: boolean;
 }
 
-const FORWARD = new THREE.Vector3(0, 0, 1);
+/** Which way the bolt model points before it is turned: straight down, feathers up. */
+const POINT = new THREE.Vector3(0, -1, 0);
 
 /** Crossbow bolts and the mages' fire. */
 export class Shots {
@@ -51,7 +52,7 @@ export class Shots {
     const mesh = this.makeBolt();
     mesh.castShadow = false;
     mesh.position.copy(from);
-    mesh.quaternion.setFromUnitVectors(FORWARD, d);
+    mesh.quaternion.setFromUnitVectors(POINT, d);
     this.group.add(mesh);
     this.bolts.push({ mesh, p: mesh.position, d, life: 2.5, stuck: false, wall: -1 });
     this.ctx.stats.fired++;

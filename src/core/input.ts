@@ -94,10 +94,10 @@ export class Input {
     return document.pointerLockElement === this.el;
   }
   private get active(): boolean {
-    return this.locked || (this.loose && this.enabled);
+    return this.enabled && (this.locked || this.loose);
   }
   async lock(): Promise<void> {
-    if (this.loose) return;
+    if (this.loose || this.locked) return;
     try {
       await this.el.requestPointerLock();
     } catch (e) {

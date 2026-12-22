@@ -86,6 +86,7 @@ describe('playing with a controller', () => {
     vi.stubGlobal('addEventListener', win.addEventListener.bind(win));
     vi.stubGlobal('dispatchEvent', win.dispatchEvent.bind(win));
     vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('innerWidth', 1000);
     view = new EventTarget();
     input = new Input(view as HTMLElement);
     input.enabled = true;
@@ -116,6 +117,28 @@ describe('playing with a controller', () => {
     dispatchEvent(Object.assign(new Event('mouseup'), { button: 1 }));
     roll();
     expect([input.held('Mouse1'), input.wheel]).toEqual([false, 1]);
+  });
+
+  it('ignores the mouse while a floor loads, though it already has hold of the pointer', () => {
+    let asked = 0;
+    Object.assign(view, { requestPointerLock: () => void asked++ });
+    void input.lock();
+    Object.assign(document, { pointerLockElement: view });
+    void input.lock();
+    // Asking again without a fresh click could be refused, and that would open the pause menu.
+    expect(asked).toBe(1);
+    const nudge = (): void => {
+      dispatchEvent(Object.assign(new Event('mousemove'), { movementX: 40, movementY: 9, clientX: 0 }));
+      view.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0 }));
+      view.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: 100 }));
+      dispatchEvent(Object.assign(new Event('mouseup'), { button: 0 }));
+    };
+    input.enabled = false;
+    nudge();
+    input.enabled = true;
+    expect([input.dx, input.dy, input.wheel, input.pressed('Mouse0')]).toEqual([0, 0, 0, false]);
+    nudge();
+    expect([input.dx, input.dy, input.wheel, input.pressed('Mouse0')]).toEqual([40, 9, 1, true]);
   });
 
   it('stamps the shape chosen on the d-pad, all the way round', () => {

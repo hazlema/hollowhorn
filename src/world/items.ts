@@ -148,7 +148,8 @@ export class Items {
         const a = (i / Math.max(1, n)) * Math.PI * 2;
         const r = n > 1 ? 0.075 : 0;
         b.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-        b.rotation.set(Math.PI / 2 + Math.sin(a) * 0.12, 0, Math.cos(a) * 0.12);
+        // Points together at the bottom, feathers fanned out at the top.
+        b.rotation.set(Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12);
         g.add(b);
       }
       if (n > 1) {

@@ -142,13 +142,16 @@ async function boot(): Promise<void> {
     $('#fade').classList.toggle('on', on);
     await wait(test ? 0 : 480);
   };
+  /** A controller needs no captured pointer, and its buttons may not ask for one. */
+  const capture = (): void => {
+    if (!test && input.device === 'keys') void input.lock();
+  };
   const resume = (): void => {
     paused = false;
     show(null);
     canvas.focus();
     input.enabled = game.running = true;
-    // A controller needs no captured pointer, and its buttons may not ask for one.
-    if (!test && input.device === 'keys') void input.lock();
+    capture();
   };
   const pause = (): void => {
     if (!game.running || paused) return;
@@ -184,6 +187,8 @@ async function boot(): Promise<void> {
 
   const enter = async (floor: number, carry: Carry, seed = params.has('seed') ? Number(params.get('seed')) : Math.floor(Math.random() * 2 ** 31)): Promise<void> => {
     game.running = input.enabled = false;
+    // Now, not when the floor is ready: browsers only allow it within a few seconds of the click.
+    capture();
     await fade(true);
     const spec = FLOORS[floor];
     const card = $('#floor .card');
