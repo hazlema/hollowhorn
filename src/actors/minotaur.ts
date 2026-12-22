@@ -201,6 +201,8 @@ export class Minotaur extends Monster {
     const { maze, player, nav, fx, sound } = this.ctx;
     this.m += dt;
     this.t += dt;
+    this.smoulder(dt);
+    this.track(1.15);
     const dist = this.distance();
     const near = dist < 40;
     this.root.visible = near;
@@ -252,7 +254,7 @@ export class Minotaur extends Monster {
         // Pawing the ground: your cue to pick a wall and get out of the way.
         this.yaw = turn(this.yaw, toPlayer, dt * 5);
         this.stomp(dt, 0.22, 0.6);
-        if (this.m > (this.enraged ? 0.75 : 1.05)) {
+        if (this.m > (this.enraged ? 0.75 : 1.05) * this.ctx.hard.warning) {
           this.cx = Math.sin(this.yaw);
           this.cz = Math.cos(this.yaw);
           this.go('charge');
@@ -363,7 +365,7 @@ export class Minotaur extends Monster {
     this.go('dazed');
   }
 
-  override hurt(amount: number, dx: number, dz: number, head: boolean): void {
+  override hurt(amount: number, dx: number, dz: number, head: boolean, _heavy = true, by: 'you' | 'maze' = 'you'): void {
     if (!this.alive) return;
     const { fx, sound } = this.ctx;
     this.notice();
@@ -372,12 +374,12 @@ export class Minotaur extends Monster {
     this.flash = 1;
     fx.emit(this.pos.x - dx * 0.8, head ? 3 : 2, this.pos.z - dz * 0.8, 12, { kind: 'chip', color: 0x6a1410, size: [0.05, 0.12], life: [0.4, 0.9], speed: 3, gravity: 11 });
     sound.play('hit_bone', { at: this.ctx.voice(this.pos.x, this.pos.z), gain: 1, rate: 0.7 });
-    this.ctx.onHit(head || this.dazed, this.hp <= 0);
+    if (by === 'you') this.ctx.onHit(head || this.dazed, this.hp <= 0);
     if (this.hp <= 0) {
       this.die();
       return;
     }
-    if (!this.enraged && this.hp < this.spec.hp * 0.5) {
+    if (!this.enraged && this.hp < this.maxHp * 0.5) {
       this.enraged = true;
       this.cool = 0.5;
       this.go('roar');

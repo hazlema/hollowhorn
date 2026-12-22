@@ -18,7 +18,7 @@ export interface PropProto {
 const CHARACTERS = ['rogue', 'bull', 'skeleton_minion', 'skeleton_rogue', 'skeleton_warrior', 'skeleton_mage'] as const;
 const PROPS = ['torch', 'torch_mounted', 'barrel_large', 'box_large', 'crates_stacked', 'keg', 'key', 'candle_triple', 'rubble_half',
   'sword_shield_broken', 'bolt', 'skeleton_blade', 'skeleton_axe', 'skeleton_shield_large_a', 'skeleton_staff'] as const;
-const TEXTURES = ['paint', 'tapestries', 'sky'] as const;
+const TEXTURES = ['paint', 'tapestries', 'sky', 'relics'] as const;
 
 export type CharacterName = (typeof CHARACTERS)[number];
 export type PropName = (typeof PROPS)[number];

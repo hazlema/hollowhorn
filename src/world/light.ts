@@ -225,6 +225,10 @@ const FRAG_BODY = /* glsl */ `
     // Dissolve before the camera ends up inside it.
     if (vNear <= 0.999 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
   #endif
+  #ifdef MAZE_CLOSE
+    // The same for something large that sweeps past: only the part in your face dissolves.
+    if (smoothstep(0.7, 1.5, distance(cameraPosition, vTW)) <= 0.999 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+  #endif
   #ifdef MAZE_HERO
     // Whoever carries the torch stands right next to it, so take the glare off.
     reflectedLight.directDiffuse *= 0.5;
@@ -271,11 +275,11 @@ const FRAG_BODY = /* glsl */ `
 `;
 
 /** A fixture hangs on a wall at head height, where the camera can pass right through it. */
-type Look = 'stone' | 'thing' | 'fixture' | 'being' | 'hero';
+type Look = 'stone' | 'thing' | 'fixture' | 'close' | 'being' | 'hero';
 
 /** Teach a standard material to receive the baked torchlight. */
 export function litBy<T extends THREE.MeshStandardMaterial>(mat: T, look: Look): T {
-  mat.defines = { ...mat.defines, ...(look === 'stone' ? { MAZE_STONE: '' } : {}), ...(look === 'fixture' ? { MAZE_FIXTURE: '' } : {}), ...(look === 'being' || look === 'hero' ? { MAZE_RIM: '' } : {}), ...(look === 'hero' ? { MAZE_HERO: '' } : {}) };
+  mat.defines = { ...mat.defines, ...(look === 'stone' ? { MAZE_STONE: '' } : {}), ...(look === 'fixture' ? { MAZE_FIXTURE: '' } : {}), ...(look === 'close' ? { MAZE_CLOSE: '' } : {}), ...(look === 'being' || look === 'hero' ? { MAZE_RIM: '' } : {}), ...(look === 'hero' ? { MAZE_HERO: '' } : {}) };
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
     s.vertexShader = s.vertexShader

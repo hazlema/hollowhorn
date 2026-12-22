@@ -1,7 +1,7 @@
 import { url } from './assets';
 
 const SFX = ['barrel', 'bones', 'burst', 'cast', 'chest', 'crossbow', 'gate', 'heal', 'hit_bone', 'hit_stone', 'hoof', 'hurt', 'key', 'pickup', 'roar', 'smash',
-  'snarl', 'spray', 'step', 'swing', 'torch', 'ring_hum', 'ring_charge', 'ring_jump', 'amb1', 'amb2', 'amb3'] as const;
+  'snarl', 'spray', 'step', 'swing', 'torch', 'ring_hum', 'ring_charge', 'ring_jump', 'trap_click', 'trap_spikes', 'trap_blade', 'hollow', 'secret', 'relic', 'ignite', 'amb1', 'amb2', 'amb3'] as const;
 export type Sfx = (typeof SFX)[number];
 export type Music = 'title' | 'floor1' | 'floor2' | 'floor3' | 'victory';
 
@@ -43,6 +43,10 @@ export class Sound {
     }));
   }
 
+  /** Is sound really coming out? A press on a controller may not count as a click. */
+  get awake(): boolean {
+    return this.ctx?.state === 'running';
+  }
   /** Browsers only allow sound after a click, so call this from one. */
   async start(): Promise<void> {
     if (this.ctx) {

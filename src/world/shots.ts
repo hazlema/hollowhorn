@@ -67,7 +67,8 @@ export class Shots {
   }
 
   update(dt: number): void {
-    const { maze, monsters, fx, sound, player, level, items } = this.ctx;
+    const { maze, monsters, fx, sound, player, level, items, secrets } = this.ctx;
+    const ember = player.relics.has('ember');
     for (const b of this.bolts) {
       if (b.stuck) {
         b.life -= dt;
@@ -113,6 +114,7 @@ export class Shots {
       if (target) {
         const l = Math.hypot(b.d.x, b.d.z) || 1;
         target.m.hurt(target.head ? 80 : 40, b.d.x / l, b.d.z / l, target.head, true);
+        if (ember) target.m.ignite();
         sound.play('hit_bone', { at: this.ctx.voice(target.m.pos.x, target.m.pos.z), gain: 1, rate: target.head ? 1.25 : 1 });
         this.ctx.stats.landed++;
         b.life = 0;
@@ -120,6 +122,11 @@ export class Shots {
       }
       if (hit && hit.t <= step) {
         b.p.set(hit.x - b.d.x * 0.18, hit.y - b.d.y * 0.18, hit.z - b.d.z * 0.18);
+        const room = hit.wall >= 0 ? secrets.at(hit.wall) : null;
+        if (room) {
+          secrets.reveal(room);
+          sound.play('hollow', { at: this.ctx.voice(hit.x + hit.nx * 0.3, hit.z + hit.nz * 0.3), gain: 0.8, rate: 1.2 });
+        }
         fx.sparks(hit.x + hit.nx * 0.05, hit.y + hit.ny * 0.05, hit.z + hit.nz * 0.05);
         sound.play('hit_stone', { at: this.ctx.voice(hit.x + hit.nx * 0.3, hit.z + hit.nz * 0.3), gain: 0.8 });
         this.ctx.noise(maze.cellAt(hit.x + hit.nx * 0.3, hit.z + hit.nz * 0.3), 2);
@@ -135,7 +142,8 @@ export class Shots {
         continue;
       }
       b.p.addScaledVector(b.d, step);
-      if (Math.random() < 0.8) fx.emit(b.p.x, b.p.y, b.p.z, 1, { kind: 'glow', color: 0xffc27a, size: [0.05, 0.1], life: [0.1, 0.22], power: 1.2 });
+      if (ember) fx.emit(b.p.x, b.p.y, b.p.z, 3, { kind: 'glow', color: 0xff7a22, size: [0.1, 0.26], life: [0.15, 0.4], speed: 0.6, vel: [0, 0.6, 0], grow: -0.3, power: 1.8 });
+      else if (Math.random() < 0.8) fx.emit(b.p.x, b.p.y, b.p.z, 1, { kind: 'glow', color: 0xffc27a, size: [0.05, 0.1], life: [0.1, 0.22], power: 1.2 });
     }
     this.bolts = this.bolts.filter((b) => {
       if (b.life > 0) return true;

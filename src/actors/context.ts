@@ -1,12 +1,17 @@
 import type { Assets } from '../core/assets';
 import type { Sound, Voice } from '../core/audio';
+import type { Difficulty } from '../maze/difficulty';
 import type { FloorSpec } from '../maze/floors';
 import type { Maze } from '../maze/maze';
+import type { RelicId } from '../maze/relics';
 import type { Fx } from '../world/fx';
 import type { Items } from '../world/items';
 import type { Level } from '../world/level';
 import type { Paint } from '../world/paint';
+import type { Prints } from '../world/prints';
+import type { Secrets } from '../world/secrets';
 import type { Shots } from '../world/shots';
+import type { Traps } from '../world/traps';
 import type { Monster } from './monster';
 import type { Player } from './player';
 
@@ -16,6 +21,7 @@ export interface Ctx {
   sound: Sound;
   fx: Fx;
   spec: FloorSpec;
+  hard: Difficulty;
   maze: Maze;
   level: Level;
   paint: Paint;
@@ -23,6 +29,9 @@ export interface Ctx {
   monsters: Monster[];
   shots: Shots;
   items: Items;
+  traps: Traps;
+  secrets: Secrets;
+  prints: Prints;
   /** Steps from every cell to the player. */
   nav: Int16Array;
   stats: Stats;
@@ -36,6 +45,11 @@ export interface Ctx {
   after(seconds: number, run: () => void): void;
   onKill(m: Monster): void;
   onKey(): void;
+  /** What the next relic chest holds, or null when you own everything. */
+  nextRelic(): RelicId | null;
+  onRelic(id: RelicId): void;
+  /** What to press for something, as text for whatever you play with. */
+  key(code: string): string;
   onHit(head: boolean, dead: boolean): void;
 }
 
@@ -47,5 +61,7 @@ export interface Stats {
   walked: number;
   painted: number;
   hurt: number;
+  /** Hidden rooms found. */
+  secrets: number;
 }
-export const freshStats = (): Stats => ({ time: 0, kills: 0, fired: 0, landed: 0, walked: 0, painted: 0, hurt: 0 });
+export const freshStats = (): Stats => ({ time: 0, kills: 0, fired: 0, landed: 0, walked: 0, painted: 0, hurt: 0, secrets: 0 });

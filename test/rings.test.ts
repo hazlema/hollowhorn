@@ -114,7 +114,7 @@ describe('placing rings', () => {
     const spec = FLOORS[1];
     const build = (rings: number): ReturnType<typeof populate> => {
       const rng = new Rng(77);
-      return populate(Maze.generate(spec.w, spec.h, rng, spec.maze), { ...spec, rings }, rng);
+      return populate(Maze.generate(spec.w, spec.h, rng, spec.maze), { ...spec, rings, secrets: 0, spikes: 0, blades: [] }, rng);
     };
     const [none, some] = [build(0), build(1)];
     for (const k of ['start', 'exit', 'items', 'chests', 'monsters', 'torches', 'tapestries'] as const) expect(some[k]).toEqual(none[k]);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Input } from '../core/input';
 import type { Hit } from '../maze/maze';
+import { COIN_HP, knifeBlow, maxBolts, maxHp, type RelicId, reloadTime, stepNoise } from '../maze/relics';
 import { litBy, shared } from '../world/light';
 import { PAINTS, STENCILS } from '../world/paint';
 import type { Follow } from './camera';
@@ -8,7 +9,6 @@ import type { Ctx } from './context';
 import { turn } from './monster';
 import { Rig } from './rig';
 
-export const MAX_BOLTS = 24;
 const RUN = 4.7;
 const SPRINT = 6.9;
 const AIM_WALK = 2.3;
@@ -20,8 +20,9 @@ export interface Carry {
   bolts: number;
   medkits: number;
   maps: number;
+  relics: RelicId[];
 }
-export const freshCarry = (): Carry => ({ hp: 100, bolts: 8, medkits: 1, maps: 0 });
+export const freshCarry = (d: { bolts: number; medkits: number } = { bolts: 8, medkits: 1 }): Carry => ({ hp: 100, bolts: d.bolts, medkits: d.medkits, maps: 0, relics: [] });
 
 type Hold = 'bow' | 'flask' | 'knife';
 
@@ -45,6 +46,9 @@ export class Player {
   bolts: number;
   medkits: number;
   maps: number;
+  readonly relics: Set<RelicId>;
+  /** The ferryman's coin still shines on this floor. */
+  coin: boolean;
   keys = 0;
   stamina = 100;
   readonly maxMedkits = 3;
@@ -90,7 +94,9 @@ export class Player {
   private lastHint = 0;
 
   constructor(ctxAssets: Ctx['assets'], carry: Carry, torch: { color: number; power: number }) {
-    this.hp = carry.hp;
+    this.relics = new Set(carry.relics);
+    this.coin = this.relics.has('coin');
+    this.hp = Math.min(carry.hp, maxHp(this.relics));
     this.bolts = carry.bolts;
     this.medkits = carry.medkits;
     this.maps = carry.maps;
@@ -150,6 +156,18 @@ export class Player {
   }
   private readonly power: number;
 
+  get maxHp(): number {
+    return maxHp(this.relics);
+  }
+  get maxBolts(): number {
+    return maxBolts(this.relics);
+  }
+  own(id: RelicId): void {
+    this.relics.add(id);
+    if (id === 'heart') this.hp += 25;
+    if (id === 'coin') this.coin = true;
+  }
+
   get cell(): number {
     return this.ctx.maze.cellAt(this.pos.x, this.pos.z);
   }
@@ -157,11 +175,11 @@ export class Player {
     return this.roll > 0.08;
   }
   carry(): Carry {
-    return { hp: this.hp, bolts: this.bolts, medkits: this.medkits, maps: this.maps };
+    return { hp: this.hp, bolts: this.bolts, medkits: this.medkits, maps: this.maps, relics: [...this.relics] };
   }
   addBolts(n: number): boolean {
-    if (this.bolts >= MAX_BOLTS) return false;
-    this.bolts = Math.min(MAX_BOLTS, this.bolts + n);
+    if (this.bolts >= this.maxBolts) return false;
+    this.bolts = Math.min(this.maxBolts, this.bolts + n);
     return true;
   }
   setColor(i: number): void {
@@ -180,8 +198,10 @@ export class Player {
     this.act = seconds;
   }
 
-  hurt(amount: number, fromX: number, fromZ: number, knock: number): void {
-    if (!this.alive || this.safe > 0 || this.dodging) return;
+  /** Returns whether the blow landed. */
+  hurt(amount: number, fromX: number, fromZ: number, knock: number): boolean {
+    if (!this.alive || this.safe > 0 || this.dodging) return false;
+    amount *= this.ctx.hard.hurt;
     this.hp = Math.max(0, this.hp - amount);
     this.safe = 0.55;
     this.pain = Math.min(1, 0.55 + amount / 60);
@@ -196,12 +216,22 @@ export class Player {
     sound.play('hurt', { gain: 0.9, vary: 0.1 });
     fx.kick(0.3 + amount / 60);
     fx.emit(this.pos.x, 1.2, this.pos.z, 10, { kind: 'chip', color: 0x8a1212, size: [0.04, 0.1], life: [0.4, 0.8], speed: 3, gravity: 10 });
+    if (this.hp <= 0 && this.coin) {
+      this.coin = false;
+      this.hp = COIN_HP;
+      this.safe = 1.8;
+      sound.play('relic', { gain: 0.8, rate: 0.7 });
+      fx.flash(this.pos.x, 1.6, this.pos.z, 0xbfd4ff, 30, 1.3);
+      fx.emit(this.pos.x, 1, this.pos.z, 60, { kind: 'glow', color: 0xbfd4ff, size: [0.05, 0.16], life: [0.5, 1.4], speed: 4, drag: 2, spread: 0.4, power: 2 });
+      this.ctx.say('The ferryman looks at your coin, and turns the boat around.', 5);
+    }
     if (this.hp <= 0) {
       this.alive = false;
       this.aiming = this.spraying = false;
       this.hush();
       this.rig.both('Death_A', { once: true, speed: 0.75, fade: 0.08 });
     } else if (this.knife <= 0) this.gesture('Hit_A', 1.7, 0.3);
+    return true;
   }
 
   /** Be somewhere else at once, with a moment's grace on arrival. */
@@ -267,7 +297,9 @@ export class Player {
     const flick = 1 + 0.07 * Math.sin(t * 13) * Math.sin(t * 7.3) + 0.05 * Math.sin(t * 23.7);
     B.set(this.pos.x + (A.x - this.pos.x) * 0.45, Math.max(0.5, A.y + 0.35), this.pos.z + (A.z - this.pos.z) * 0.45);
     this.torchLight.position.lerp(B, Math.min(1, dt * 14));
-    this.torchLight.intensity = this.power * flick * lit;
+    const lantern = this.relics.has('lantern');
+    this.torchLight.intensity = this.power * flick * lit * (lantern ? 1.35 : 1);
+    this.torchLight.distance = lantern ? 25 : 19;
     shared.uHero.value.copy(this.torchLight.position);
     shared.uBounce.value.copy(this.torchLight.color).multiplyScalar(0.025 * this.torchLight.intensity);
 
@@ -289,18 +321,20 @@ export class Player {
 
   private control(dt: number, input: Input, cam: Follow): void {
     const { maze, items, sound, stats, spec, fx, paint } = this.ctx;
-    const fwd = Number(input.held('KeyW', 'ArrowUp', 'Mouse2')) - Number(input.held('KeyS', 'ArrowDown'));
-    const side = Number(input.held('KeyD', 'ArrowRight')) - Number(input.held('KeyA', 'ArrowLeft'));
+    const fwd = Number(input.held('KeyW', 'ArrowUp', 'Mouse2')) - Number(input.held('KeyS', 'ArrowDown')) + input.walkY;
+    const side = Number(input.held('KeyD', 'ArrowRight')) - Number(input.held('KeyA', 'ArrowLeft')) + input.walkX;
     const sin = Math.sin(cam.yaw);
     const cos = Math.cos(cam.yaw);
     // Screen right is (-cos, sin).
     let mx = sin * fwd - cos * side;
     let mz = cos * fwd + sin * side;
-    const ml = Math.hypot(mx, mz);
+    // A stick may be pushed only part of the way.
+    const ml = Math.min(1, Math.hypot(mx, mz));
     this.walking = ml > 0;
     if (ml > 0) {
-      mx /= ml;
-      mz /= ml;
+      const l = Math.hypot(mx, mz);
+      mx /= l;
+      mz /= l;
     }
 
     const busy = this.roll > 0 || this.knife > 0 || this.heal > 0;
@@ -347,7 +381,7 @@ export class Player {
     // Shoot.
     if (this.reload > 0) {
       this.reload -= dt;
-      this.loaded = 1 - Math.max(0, this.reload) / 0.95;
+      this.loaded = 1 - Math.max(0, this.reload) / reloadTime(this.relics);
     } else this.loaded = 1;
     const trigger = input.pressed('Mouse0') || (input.held('Mouse0') && this.bolts > 0);
     if (trigger && !busy && !input.held('KeyE')) {
@@ -378,7 +412,7 @@ export class Player {
     // Medkit.
     if (input.pressed('KeyH') && !busy) {
       if (this.medkits <= 0) this.hint('You have no medkits.');
-      else if (this.hp >= 100) this.hint('You are not hurt.');
+      else if (this.hp >= this.maxHp) this.hint('You are not hurt.');
       else {
         this.heal = 1.05;
         this.gesture('Use_Item', 1.5, 1.05);
@@ -390,7 +424,7 @@ export class Player {
       if (Math.random() < dt * 20) fx.emit(this.pos.x, 1, this.pos.z, 1, { kind: 'glow', color: 0x7dff9a, size: [0.06, 0.14], life: [0.5, 1], vel: [0, 1.4, 0], spread: 0.6, power: 1.4 });
       if (this.heal <= 0) {
         this.medkits--;
-        this.hp = Math.min(100, this.hp + 45);
+        this.hp = Math.min(this.maxHp, this.hp + this.ctx.hard.heal);
       }
     }
 
@@ -474,7 +508,8 @@ export class Player {
     if (this.stride > (sprint ? 2.35 : 1.75) && this.roll <= 0) {
       this.stride = 0;
       sound.play('step', { gain: sprint ? 0.42 : 0.26, vary: 0.12, gap: 0.12 });
-      this.ctx.noise(this.cell, sprint ? 2 : 1);
+      const heard = stepNoise(this.relics, sprint);
+      if (heard) this.ctx.noise(this.cell, heard);
     }
   }
 
@@ -498,7 +533,7 @@ export class Player {
   private shoot(target: THREE.Vector3, cam: Follow): void {
     const { shots, sound, fx } = this.ctx;
     this.bolts--;
-    this.reload = 0.95;
+    this.reload = reloadTime(this.relics);
     this.loaded = 0;
     this.yaw = turn(this.yaw, cam.yaw, 1.2);
     // From the shoulder rather than the animated hand, so shots land where the crosshair says.
@@ -511,7 +546,7 @@ export class Player {
     fx.kick(0.16);
     fx.emit(A.x, A.y, A.z, 5, { kind: 'smoke', color: 0xb0a48c, size: [0.08, 0.2], life: [0.15, 0.4], speed: 1.2, grow: 0.8, alpha: 0.35 });
     this.ctx.after(0.3, () => {
-      if (this.alive && this.roll <= 0 && this.knife <= 0 && this.heal <= 0 && this.hold === 'bow') this.gesture('1H_Ranged_Reload', 1.9, 0.55);
+      if (this.alive && this.roll <= 0 && this.knife <= 0 && this.heal <= 0 && this.hold === 'bow') this.gesture('1H_Ranged_Reload', (1.9 * 0.95) / reloadTime(this.relics), 0.55 * (reloadTime(this.relics) / 0.95));
     });
     this.ctx.noise(this.cell, 4);
   }
@@ -527,7 +562,8 @@ export class Player {
   }
 
   private slash(): void {
-    const { monsters, level, items, sound, maze } = this.ctx;
+    const { monsters, level, items, sound, maze, secrets, fx } = this.ctx;
+    const blow = knifeBlow(this.relics);
     const sx = Math.sin(this.yaw);
     const sz = Math.cos(this.yaw);
     let hit = false;
@@ -537,8 +573,12 @@ export class Player {
       const dz = m.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz) || 1;
       if (d > 1.75 + m.spec.radius || (dx * sx + dz * sz) / d < 0.35 || !maze.clear(this.pos.x, this.pos.z, m.pos.x, m.pos.z)) continue;
-      m.hurt(20, dx / d, dz / d, false, false);
+      m.hurt(blow.damage, dx / d, dz / d, false, false);
       hit = true;
+      if (blow.heals && this.hp < this.maxHp) {
+        this.hp = Math.min(this.maxHp, this.hp + blow.heals);
+        fx.emit(m.pos.x, 1.2, m.pos.z, 9, { kind: 'glow', color: 0xff3040, size: [0.06, 0.14], life: [0.35, 0.6], vel: [-dx * 1.8, 0.2, -dz * 1.8], speed: 0.6, power: 1.8 });
+      }
     }
     for (const p of level.props) {
       if (!p.alive || !p.breaks) continue;
@@ -550,7 +590,14 @@ export class Player {
         hit = true;
       }
     }
-    if (hit) sound.play('hit_bone', { gain: 0.8 });
+    if (hit) {
+      sound.play('hit_bone', { gain: 0.8 });
+      return;
+    }
+    // Nothing alive in the way: perhaps the wall gives.
+    const wall = maze.raycast(this.pos.x, 1.3, this.pos.z, sx, 0, sz, 2.4);
+    const room = wall?.kind === 'wall' ? secrets.at(wall.wall) : null;
+    if (room && secrets.strike(room)) this.ctx.smash(room.wall);
   }
 
   dispose(): void {

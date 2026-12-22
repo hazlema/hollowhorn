@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Ctx } from '../actors/context';
 import type { Assets } from '../core/assets';
 import type { FloorPlan, ItemKind } from '../maze/populate';
+import { bundle, relicCell, type RelicId } from '../maze/relics';
 import { litBy, shared } from './light';
 import type { Prop } from './level';
 
@@ -22,6 +23,7 @@ interface Item {
   vx: number;
   vz: number;
   told: boolean;
+  relic?: RelicId;
 }
 interface Chest {
   x: number;
@@ -37,7 +39,7 @@ interface Chest {
   halo: THREE.Mesh;
 }
 
-const HALO: Record<ItemKind | 'chest', number> = { bolts: 0xffb14a, medkit: 0xff5a5a, map: 0x7fc4ff, key: 0xffe08a, chest: 0xffc45e };
+const HALO: Record<ItemKind | 'chest', number> = { bolts: 0xffb14a, medkit: 0xff5a5a, map: 0x7fc4ff, key: 0xffe08a, relic: 0xfff0cc, chest: 0xffc45e };
 
 const haloGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const beamGeo = new THREE.CylinderGeometry(0.22, 0.34, 1, 16, 1, true).translate(0, 0.5, 0);
@@ -86,6 +88,10 @@ export class Items {
       leather: mat(0x8a5a36), red: mat(0xd22a2a, { emissive: 0x7a0c0c }), paper: mat(0xe6d3a3, { emissive: 0x140f06 }),
       gold: mat(0xe0a63c, { metalness: 0.5, roughness: 0.4, emissive: 0x4a2c04 }),
     };
+    // Unseen, so that the first relic to leave a chest doesn't make the game stop and think.
+    const warm = this.picture('boots');
+    warm.visible = false;
+    this.group.add(warm);
     for (const p of plan.items) this.put(p.kind, p.x, p.z, p.kind === 'bolts' ? BOLTS_PER_BUNDLE : 1);
     for (const c of plan.chests) {
       const src = assets.chests.get(c.gold ? 'chest_gold' : 'chest')!;
@@ -112,8 +118,22 @@ export class Items {
     return m;
   }
 
-  private model(kind: ItemKind, n: number): THREE.Object3D {
+  /** Relics float as their picture, which always faces you. */
+  private picture(id: RelicId): THREE.Object3D {
+    const map = this.assets.tex2('relics').clone();
+    const { c, r } = relicCell(id);
+    map.repeat.set(1 / 3, 1 / 3);
+    map.offset.set(c / 3, (2 - r) / 3);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false }));
+    s.scale.setScalar(1.05);
+    s.position.y = 0.25;
+    s.renderOrder = 6;
+    return s;
+  }
+
+  private model(kind: ItemKind, n: number, id?: RelicId): THREE.Object3D {
     const g = new THREE.Group();
+    if (id) return g.add(this.picture(id));
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
@@ -170,12 +190,12 @@ export class Items {
     return g;
   }
 
-  put(kind: ItemKind, x: number, z: number, n: number, pop = false): Item {
+  put(kind: ItemKind, x: number, z: number, n: number, pop = false, id?: RelicId): Item {
     const root = new THREE.Group();
     root.position.set(x, 0, z);
-    const spin = this.model(kind, n);
+    const spin = this.model(kind, n, id);
     const halo = new THREE.Mesh(haloGeo, this.halo(kind));
-    halo.scale.setScalar(kind === 'key' ? 2.6 : 1.7);
+    halo.scale.setScalar(kind === 'key' || kind === 'relic' ? 2.6 : 1.7);
     halo.position.y = 0.03;
     root.add(spin, halo);
     if (kind === 'key') {
@@ -189,7 +209,7 @@ export class Items {
     const a = Math.random() * Math.PI * 2;
     const it: Item = {
       kind, n, root, spin, halo, x, z, age: pop ? 0 : 9, y: pop ? 0.6 : 0, vy: pop ? 4.2 : 0,
-      vx: pop ? Math.cos(a) * 1.6 : 0, vz: pop ? Math.sin(a) * 1.6 : 0, told: false,
+      vx: pop ? Math.cos(a) * 1.6 : 0, vz: pop ? Math.sin(a) * 1.6 : 0, told: false, relic: id,
     };
     this.items.push(it);
     return it;
@@ -222,8 +242,10 @@ export class Items {
     sound.play('chest', { gain: 0.9 });
     fx.emit(c.x, 0.8, c.z, 30, { kind: 'glow', color: 0xffc766, size: [0.05, 0.13], life: [0.6, 1.5], speed: 1.8, gravity: -0.6, spread: 0.4, power: 1.8 });
     fx.flash(c.x, 1.6, c.z, 0xffc060, 9, 0.9);
-    c.loot.forEach((k, i) => {
-      const it = this.put(k, c.x, c.z, k === 'bolts' ? BOLTS_PER_BUNDLE + (c.gold ? 1 : 0) : 1, true);
+    c.loot.forEach((want, i) => {
+      const id = want === 'relic' ? this.ctx.nextRelic() ?? undefined : undefined;
+      const k = want === 'relic' && !id ? 'medkit' : want;
+      const it = this.put(k, c.x, c.z, k === 'bolts' ? BOLTS_PER_BUNDLE + (c.gold ? 1 : 0) : 1, true, id);
       const a = c.yaw + (i - (c.loot.length - 1) / 2) * 0.75;
       it.vx = Math.sin(a) * 2.1;
       it.vz = Math.cos(a) * 2.1;
@@ -278,14 +300,16 @@ export class Items {
       if (!this.take(it)) continue;
       it.n = 0;
       it.root.removeFromParent();
-      it.root.traverse((o) => {
-        if (o instanceof THREE.Mesh) this.free(o);
-      });
+      it.root.traverse((o) => this.free(o));
       const c = HALO[it.kind];
       fx.emit(it.x, 0.8, it.z, 16, { kind: 'glow', color: c, size: [0.05, 0.14], life: [0.3, 0.8], speed: 2, gravity: -1.5, spread: 0.3, power: 1.6 });
       if (it.kind === 'key') {
         sound.play('key', { gain: 1.1 });
         fx.flash(it.x, 1.7, it.z, c, 22, 1.2);
+      } else if (it.kind === 'relic') {
+        sound.play('relic', { gain: 1 });
+        fx.flash(it.x, 1.7, it.z, 0xffe2a8, 26, 1.6);
+        fx.emit(it.x, 1, it.z, 50, { kind: 'glow', color: 0xffe2a8, size: [0.05, 0.14], life: [0.6, 1.8], speed: 2.4, gravity: -1.2, drag: 1, spread: 0.4, power: 1.8 });
       } else sound.play('pickup', { gain: 0.7, rate: it.kind === 'medkit' ? 0.9 : 1.1 });
     }
     this.items = this.items.filter((i) => i.n > 0);
@@ -293,13 +317,15 @@ export class Items {
 
   dispose(): void {
     this.group.removeFromParent();
-    this.group.traverse((o) => {
-      if (o instanceof THREE.Mesh) this.free(o);
-    });
+    this.group.traverse((o) => this.free(o));
     for (const m of [...this.mats.values(), ...Object.values(this.parts)]) m.dispose();
   }
-  private free(m: THREE.Mesh): void {
-    if (m.geometry !== haloGeo && m.geometry !== beamGeo && !this.assets.shared.has(m.geometry)) m.geometry.dispose();
+  private free(m: THREE.Object3D): void {
+    if (m instanceof THREE.Sprite) {
+      m.material.map?.dispose();
+      m.material.dispose();
+    }
+    if (m instanceof THREE.Mesh && m.geometry !== haloGeo && m.geometry !== beamGeo && !this.assets.shared.has(m.geometry)) m.geometry.dispose();
   }
 
   private take(it: Item): boolean {
@@ -310,10 +336,12 @@ export class Items {
       return false;
     };
     switch (it.kind) {
-      case 'bolts':
-        if (!player.addBolts(it.n)) return full('Your quiver is full');
-        toast(it.n === 1 ? '+1 bolt' : `+${it.n} bolts`);
+      case 'bolts': {
+        const n = bundle(player.relics, it.n);
+        if (!player.addBolts(n)) return full('Your quiver is full');
+        toast(n === 1 ? '+1 bolt' : `+${n} bolts`);
         return true;
+      }
       case 'medkit':
         if (player.medkits >= player.maxMedkits) return full('You can carry no more medkits');
         player.medkits++;
@@ -321,7 +349,11 @@ export class Items {
         return true;
       case 'map':
         player.maps++;
-        toast('+1 map scroll (M to read)');
+        toast(`+1 map scroll (${this.ctx.key('KeyM')} to read)`);
+        return true;
+      case 'relic':
+        player.own(it.relic!);
+        this.ctx.onRelic(it.relic!);
         return true;
       case 'key':
         player.keys++;

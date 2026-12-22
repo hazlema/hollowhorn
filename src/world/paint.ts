@@ -87,6 +87,8 @@ export class Paint {
   /** Colour name last used in each cell, for the narrator. */
   readonly byCell = new Map<number, string>();
   sprayed = 0;
+  /** Told about every touch of paint. */
+  onMark: ((hit: Hit, color: number) => void) | null = null;
   private readonly cellAttr: THREE.InstancedBufferAttribute;
   private readonly colorAttr: THREE.InstancedBufferAttribute;
   private readonly wallOf = new Int32Array(MAX).fill(-1);
@@ -170,6 +172,7 @@ export class Paint {
   }
 
   private note(hit: Hit, color: number, stencil: number): void {
+    this.onMark?.(hit, color);
     const x = hit.x + hit.nx * 0.5;
     const z = hit.z + hit.nz * 0.5;
     const cell = this.maze.cellAt(x, z);

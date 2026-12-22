@@ -1,9 +1,9 @@
-import type { Rng } from '../core/rng';
+import { Rng } from '../core/rng';
 import type { FloorSpec, MonsterKind } from './floors';
 import { CELL, type Dir, DIRS, DX, DZ, type Maze, opposite, WALL_T } from './maze';
 import type { RingSpot } from './rings';
 
-export type ItemKind = 'bolts' | 'medkit' | 'map' | 'key';
+export type ItemKind = 'bolts' | 'medkit' | 'map' | 'key' | 'relic';
 export type PropKind = 'barrel' | 'crate' | 'keg' | 'crates' | 'rubble' | 'candles' | 'sword';
 
 export interface Placed {
@@ -26,6 +26,11 @@ export interface FloorPlan {
   tapestries: (Placed & { dir: Dir; wall: number; art: number })[];
   props: (Placed & { kind: PropKind })[];
   rings: { a: RingSpot; b: RingSpot }[];
+  /** Rooms with no way in but a false wall. The wall stands in the maze like any other. */
+  secrets: { cell: number; wall: number; /** From the room out through the false wall. */ dir: Dir }[];
+  spikes: { cell: number; x: number; z: number }[];
+  /** Blades swing across the corridor, which runs along `dir`. */
+  blades: { cell: number; x: number; z: number; dir: Dir; phase: number }[];
 }
 
 /** Yaw that makes something face along a direction, for models that look down +z. */
@@ -100,7 +105,7 @@ export function populate(m: Maze, spec: FloorSpec, rng: Rng): FloorPlan {
     if (c === undefined) break;
     used.add(c);
     const gold = i === 0;
-    const loot: ItemKind[] = gold ? ['bolts', 'bolts', 'medkit'] : rng.chance(0.4) ? ['bolts', 'medkit'] : ['bolts', 'bolts'];
+    const loot: ItemKind[] = gold ? ['relic', 'bolts', 'bolts', 'medkit'] : rng.chance(0.4) ? ['bolts', 'medkit'] : ['bolts', 'bolts'];
     chests.push({ ...backed(c), loot, gold });
   }
 
@@ -234,8 +239,90 @@ export function populate(m: Maze, spec: FloorSpec, rng: Rng): FloorPlan {
       break;
     }
   }
-  const underfoot = new Set(rings.flatMap((r) => [r.a.cell, r.b.cell]));
+
+  // Secrets and traps have dice of their own, and also move nothing that was here before them.
+  const dice = new Rng(Math.floor(rng.next() * 2 ** 31) ^ 0x5ec2e7);
+  const ringCells = rings.flatMap((r) => [r.a.cell, r.b.cell]);
+  const taboo = new Set([start, exit, ...ringCells]);
+  const full = new Set([...taboo, ...items.map((i) => i.cell), ...chests.map((c) => c.cell), ...lairs]);
+  const secrets = hideRooms(m, spec.secrets, start, taboo, full, dice);
+  secrets.forEach((s, i) => {
+    // The chest faces the false wall, which no longer counts as a way in.
+    const back = opposite(s.dir);
+    const off = CELL / 2 - WALL_T / 2 - 0.75;
+    chests.push({
+      cell: s.cell, x: m.centreX(s.cell) + DX[back] * off, z: m.centreZ(s.cell) + DZ[back] * off, yaw: yawOf(s.dir), gold: i === 0,
+      loot: i === 0 ? ['relic', 'bolts', 'bolts', 'medkit'] : ['bolts', 'bolts', 'bolts', 'medkit', 'map'],
+    });
+    full.add(s.cell);
+  });
+
+  // Traps lie in plain corridors: one way in, one way on, nothing worth picking up.
+  const walk = m.distances(start);
+  const halls = dice.shuffle(cells.filter((c) => {
+    const e = m.exits(c);
+    return e.length === 2 && e[1] === opposite(e[0]) && !full.has(c) && walk[c] >= 3;
+  }));
+  const set: number[] = [];
+  const hall = (): number | undefined => {
+    for (const gap of [4, 3, 2]) {
+      const far = set.length ? m.distances(set) : null;
+      const i = halls.findIndex((c) => !far || far[c] >= gap);
+      if (i < 0) continue;
+      const [c] = halls.splice(i, 1);
+      set.push(c);
+      return c;
+    }
+    return undefined;
+  };
+  const spikes: FloorPlan['spikes'] = [];
+  const blades: FloorPlan['blades'] = [];
+  for (const n of spec.blades) {
+    const c = hall();
+    if (c === undefined) break;
+    const dir = m.exits(c)[0];
+    const phase = dice.next();
+    for (let i = 0; i < n; i++) {
+      // Two in a row swing a quarter turn apart, so one good moment doesn't carry you past both.
+      const o = (i - (n - 1) / 2) * 1.9;
+      blades.push({ cell: c, x: m.centreX(c) + DX[dir] * o, z: m.centreZ(c) + DZ[dir] * o, dir, phase: phase + i * 0.25 });
+    }
+  }
+  for (let i = 0; i < spec.spikes; i++) {
+    const c = hall();
+    if (c === undefined) break;
+    spikes.push({ cell: c, x: m.centreX(c), z: m.centreZ(c) });
+  }
+  const underfoot = new Set([...ringCells, ...set, ...secrets.map((s) => s.cell)]);
 
   const startYaw = yawOf(m.exits(start)[0] ?? 0);
-  return { start, startYaw, exit, gateDir, gateWall, items, chests, monsters, torches, tapestries, props: props.filter((p) => !underfoot.has(p.cell)), rings };
+  return { start, startYaw, exit, gateDir, gateWall, items, chests, monsters, torches, tapestries, props: props.filter((p) => !underfoot.has(p.cell)), rings, secrets, spikes, blades };
+}
+
+/**
+ * Close off some rooms behind a false wall. Dead ends are rare, so a room in a loop will do if the rest of the
+ * maze still holds together without it. Changes the maze.
+ */
+function hideRooms(m: Maze, n: number, start: number, taboo: ReadonlySet<number>, full: ReadonlySet<number>, dice: Rng): FloorPlan['secrets'] {
+  const out: FloorPlan['secrets'] = [];
+  const from = m.distances(start);
+  for (const gap of [4, 2, 1]) {
+    for (const c of dice.shuffle(Array.from({ length: m.size }, (_, i) => i))) {
+      if (out.length >= n) return out;
+      const ways = m.exits(c);
+      if (full.has(c) || from[c] < 3 || ways.length > 2 || !ways.length || ways.some((d) => taboo.has(m.neighbour(c, d)))) continue;
+      // Rooms keep apart, and never open into one another.
+      const apart = (o: number): number => Math.abs(m.cx(o) - m.cx(c)) + Math.abs(m.cy(o) - m.cy(c));
+      if (out.some((o) => apart(o.cell) < gap || o.cell === c)) continue;
+      for (const d of ways) m.walls[m.wallId(c, d)] = 1;
+      const left = m.distances(start);
+      if (left.some((v, i) => v < 0 && i !== c && !out.some((o) => o.cell === i))) {
+        for (const d of ways) m.walls[m.wallId(c, d)] = 0;
+        continue;
+      }
+      const dir = dice.pick(ways);
+      out.push({ cell: c, wall: m.wallId(c, dir), dir });
+    }
+  }
+  return out;
 }

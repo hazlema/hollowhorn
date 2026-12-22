@@ -9,9 +9,11 @@ import { Assets, url } from './core/assets';
 import { type Music, Sound } from './core/audio';
 import { Input } from './core/input';
 import { Game, type Outcome } from './game';
+import { DIFFICULTIES, type Difficulty, difficulty, type DifficultyId, kinder } from './maze/difficulty';
 import { FLOORS } from './maze/floors';
+import { maxHp, relic } from './maze/relics';
 import { Post } from './render/post';
-import { Hud, stencilIcons } from './ui/hud';
+import { Hud, relicIcon, stencilIcons } from './ui/hud';
 import { drawMap } from './ui/map';
 import { photoName, savePhoto } from './ui/photo';
 
@@ -19,12 +21,12 @@ const $ = <T extends HTMLElement = HTMLElement>(q: string): T => document.queryS
 const params = new URLSearchParams(location.search);
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-type ScreenName = 'loading' | 'title' | 'how' | 'floor' | 'pause' | 'dead' | 'clear' | 'won';
+type ScreenName = 'loading' | 'title' | 'choose' | 'how' | 'floor' | 'pause' | 'dead' | 'clear' | 'won';
 const show = (name: ScreenName | null): void => {
   $('#view').classList.toggle('play', !name);
   for (const s of document.querySelectorAll<HTMLElement>('.screen')) s.classList.toggle('show', s.id === name);
   const v = $<HTMLVideoElement>('#title video');
-  if (name === 'title' || name === 'how') void v.play().catch(() => {});
+  if (name === 'title' || name === 'how' || name === 'choose') void v.play().catch(() => {});
   else v.pause();
   $(`#${name ?? 'x'} button:not([hidden])`)?.focus({ preventScroll: true });
 };
@@ -34,6 +36,8 @@ interface Save {
   floor: number;
   carry: Carry;
   total: Stats;
+  /** Missing from games saved before there was a choice. */
+  hard?: DifficultyId;
 }
 const store = {
   get<T>(k: string): T | null {
@@ -51,13 +55,15 @@ const store = {
 };
 
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-function table(dl: HTMLElement, s: Stats): void {
+function table(dl: HTMLElement, s: Stats, rooms: number, more: [string, string][] = []): void {
   const rows: [string, string][] = [
     ['Time', clock(s.time)],
     ['Laid to rest', String(s.kills)],
     ['Bolts on target', s.fired ? `${s.landed} of ${s.fired}` : 'None fired'],
     ['Walked', `${Math.round(s.walked)} m`],
     ['Wounds taken', String(Math.round(s.hurt))],
+    ['Hidden rooms', `${s.secrets} of ${rooms}`],
+    ...more,
   ];
   dl.replaceChildren(...rows.flatMap(([a, b]) => {
     const t = document.createElement('dt');
@@ -97,8 +103,9 @@ async function boot(): Promise<void> {
   const test = params.has('test');
   let paused = false;
   let total = freshStats();
+  const pads = (): (Gamepad | null)[] => (document.hasFocus() || test ? [...(navigator.getGamepads?.() ?? [])] : []);
 
-  const opts = { sens: 1, sfx: sound.volume.sfx, music: sound.volume.music, lock: true, ...store.get<object>('options') };
+  const opts = { sens: 1, sfx: sound.volume.sfx, music: sound.volume.music, lock: true, rumble: true, hard: 'fair' as DifficultyId, ...store.get<object>('options') };
   const apply = (): void => {
     game.sens = opts.sens;
     sound.volume.sfx = opts.sfx;
@@ -122,6 +129,13 @@ async function boot(): Promise<void> {
   };
   lock.addEventListener('change', () => setLock(lock.checked));
   game.onCameraLock = setLock;
+  const rumble = $<HTMLInputElement>('#c-rumble');
+  rumble.checked = input.rumbles = opts.rumble;
+  rumble.addEventListener('change', () => {
+    input.rumbles = opts.rumble = rumble.checked;
+    store.set('options', opts);
+    input.rumble(0.6, 0.6, 200);
+  });
   apply();
 
   const fade = async (on: boolean): Promise<void> => {
@@ -133,13 +147,24 @@ async function boot(): Promise<void> {
     show(null);
     canvas.focus();
     input.enabled = game.running = true;
-    if (!test) void input.lock();
+    // A controller needs no captured pointer, and its buttons may not ask for one.
+    if (!test && input.device === 'keys') void input.lock();
   };
   const pause = (): void => {
     if (!game.running || paused) return;
     paused = true;
     game.running = input.enabled = false;
     input.unlock();
+    $('#pause .where').textContent = `${game.spec.name}, on ${game.hard.name}`;
+    $('#pause .kept').replaceChildren(...[...game.ctx!.player.relics].map((id) => {
+      const [row, text, b, s] = [document.createElement('div'), document.createElement('div'), document.createElement('b'), document.createElement('span')];
+      b.textContent = relic(id).name;
+      s.textContent = relic(id).does;
+      text.append(b, s);
+      text.style.display = 'block';
+      row.append(relicIcon(id), text);
+      return row;
+    }));
     show('pause');
   };
   input.onLockLost = pause;
@@ -173,7 +198,7 @@ async function boot(): Promise<void> {
     const shown = wait(test ? 0 : 3200);
     await game.enter(floor, carry, seed);
     game.total = { ...total };
-    if (!test) store.set('save', { floor, carry, total } satisfies Save);
+    if (!test) store.set('save', { floor, carry, total, hard: game.hard.id } satisfies Save);
     // Draw one frame behind the card, so the first step isn't a stutter.
     game.step(1 / 60);
     game.render(0.016);
@@ -209,6 +234,10 @@ async function boot(): Promise<void> {
     if (o === 'dead') {
       const n = c.stats.kills;
       $('#dead p').textContent = n ? `You put ${n} of them back to rest first.` : 'It hardly noticed.';
+      const k = kinder(game.hard);
+      const mercy = $<HTMLButtonElement>('#b-mercy');
+      mercy.hidden = !k;
+      if (k) mercy.textContent = `Wake at the stairs, on ${k.name}`;
       show('dead');
       return;
     }
@@ -216,46 +245,125 @@ async function boot(): Promise<void> {
     total = { ...game.total };
     if (o === 'won') {
       store.set('save', null);
-      table($('#won dl'), total);
+      table($('#won dl'), total, FLOORS.reduce((n, f) => n + f.secrets, 0), [/* one in the open and one hidden on every floor */ ['Relics', `${c.player.relics.size} of ${FLOORS.length * 2}`], ['Difficulty', game.hard.name]]);
       sound.playAmbience(null);
       sound.playMusic('victory');
       show('won');
       return;
     }
     $('#clear h2').textContent = `${game.spec.name} is behind you`;
-    table($('#clear dl'), c.stats);
+    table($('#clear dl'), c.stats, game.plan.secrets.length);
     drawMap($<HTMLCanvasElement>('#clear canvas'), parchment, icons, game.mapInfo(false));
     show('clear');
   };
 
+  game.onRelic = (id) => hud.found(id);
+  input.onDevice = () => hud.labels(input);
+  input.onStencil = () => hud.pick(input.stencil);
+  hud.labels(input);
+
+  /** Browsers hold sound back until the first click or key, and not all of them count a controller. */
+  const wake = (): void => void sound.start().then(apply);
   const click = (id: string, f: () => void): void => $(id).addEventListener('click', () => {
-    void sound.start().then(apply);
+    wake();
     f();
   });
-  click('#b-new', () => {
+  const begin = (d: Difficulty): void => {
+    opts.hard = d.id;
+    store.set('options', opts);
+    game.hard = d;
     total = freshStats();
-    void enter(0, freshCarry());
+    void enter(0, freshCarry(d));
+  };
+  for (const d of DIFFICULTIES) {
+    const b = document.createElement('button');
+    const s = document.createElement('small');
+    b.id = `b-${d.id}`;
+    s.textContent = d.blurb;
+    b.append(d.name, s);
+    $('#grades').append(b);
+    click(`#${b.id}`, () => begin(d));
+  }
+  click('#b-new', () => {
+    show('choose');
+    $(`#b-${difficulty(opts.hard).id}`).focus({ preventScroll: true });
   });
+  click('#b-choose-back', () => show('title'));
   click('#b-continue', () => {
     const s = store.get<Save>('save');
     if (!s) return;
-    total = s.total;
-    void enter(s.floor, s.carry);
+    // Games saved by an older version know nothing of relics and hidden rooms.
+    total = { ...freshStats(), ...s.total };
+    game.hard = difficulty(s.hard);
+    void enter(s.floor, { ...freshCarry(), ...s.carry });
   });
   click('#b-how', () => show('how'));
   click('#b-back', () => show('title'));
   click('#b-resume', resume);
   click('#b-restart', () => void enter(game.floor, game.entry));
   click('#b-quit', title);
-  click('#b-retry', () => void enter(game.floor, { ...game.entry, hp: 100, bolts: Math.max(8, game.entry.bolts), medkits: Math.max(1, game.entry.medkits) }));
+  const again = (): void => {
+    const e = game.entry;
+    void enter(game.floor, { ...e, hp: maxHp(new Set(e.relics)), bolts: Math.max(game.hard.bolts, e.bolts), medkits: Math.max(game.hard.medkits, e.medkits) });
+  };
+  click('#b-retry', again);
+  click('#b-mercy', () => {
+    game.hard = kinder(game.hard) ?? game.hard;
+    again();
+  });
   click('#b-dead-quit', title);
   click('#b-next', () => {
     const c = game.ctx!.player.carry();
     void enter(game.floor + 1, { ...c, hp: Math.max(70, c.hp), bolts: Math.max(6, c.bolts) });
   });
   click('#b-again', title);
-  // Browsers hold sound back until the first click or key.
-  addEventListener('pointerdown', () => void sound.start().then(apply), { once: true });
+  for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => {
+    if (!sound.awake) wake();
+    note('');
+  });
+
+  let noted = 0;
+  const note = (text: string, seconds = 6): void => {
+    clearTimeout(noted);
+    $('#note').classList.toggle('on', !!text);
+    if (!text) return;
+    $('#note').textContent = text;
+    noted = window.setTimeout(() => note(''), seconds * 1000);
+  };
+  addEventListener('gamepadconnected', () => {
+    if (Input.strange(pads())) note('Your browser can’t tell which button is which on this controller. Another browser might.', 9);
+  });
+  addEventListener('gamepaddisconnected', () => {
+    if (input.device === 'pad' && game.running) pause();
+  });
+
+  /** Menus with a controller: up and down between the choices, left and right on a slider. */
+  const menu = (): void => {
+    const { pad } = input;
+    const screen = document.querySelector<HTMLElement>('.screen.show');
+    if (!screen || (!pad.step && !pad.hit.size)) return;
+    const all = [...screen.querySelectorAll<HTMLElement>('button, input')].filter((e) => e.offsetParent);
+    if (!all.length) return;
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    const now = all[i];
+    if (pad.step === 'up' || pad.step === 'down') all[i < 0 ? 0 : (i + (pad.step === 'up' ? -1 : 1) + all.length) % all.length].focus();
+    else if (pad.step && now instanceof HTMLInputElement && now.type === 'range') {
+      if (pad.step === 'left') now.stepDown(2);
+      else now.stepUp(2);
+      now.dispatchEvent(new Event('input'));
+    }
+    if (pad.hit.has('a')) (now ?? all[0]).click();
+    else if (pad.hit.has('b') || (pad.hit.has('start') && screen.id === 'pause')) {
+      const back = { pause: '#b-resume', how: '#b-back', choose: '#b-choose-back' }[screen.id];
+      if (back) $(back).click();
+    }
+    if (pad.hit.size) {
+      if (!sound.awake) wake();
+      window.setTimeout(() => {
+        if (!sound.awake) note('Your browser keeps the sound off until you click once, or press a key.', 8);
+      }, 1200);
+    }
+  };
 
   addEventListener('resize', () => {
     post.resize();
@@ -267,17 +375,25 @@ async function boot(): Promise<void> {
   renderer.setAnimationLoop((now) => {
     timer.update(now);
     const real = timer.getDelta();
-    if (!game.ctx || test) return;
+    if (test) return;
+    input.poll(pads(), Math.min(real, 1 / 20));
+    if (!game.running) menu();
+    else if (input.pad.hit.has('start')) pause();
+    if (!game.ctx) return;
     if (game.running) {
       if (post.adapt(real)) game.resize();
+      const shook = game.fx.shake;
       game.step(Math.min(real, 1 / 20));
+      // Whatever shakes the view shakes your hands.
+      const jolt = game.fx.shake - shook;
+      if (jolt > 0.05) input.rumble(game.fx.shake * 0.9, game.fx.shake * 0.6, 90 + game.fx.shake * 220);
       game.render(real);
       if (input.pressed('KeyP')) void photo();
       input.endFrame();
     }
   });
 
-  if (test) Object.assign(window, { game, input, enter, freshCarry, post, renderer, THREE, FLOORS, title, show, sound });
+  if (test) Object.assign(window, { menu, pause, hud, game, input, enter, freshCarry, post, renderer, THREE, FLOORS, title, show, sound });
   title();
 }
 

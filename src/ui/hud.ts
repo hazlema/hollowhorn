@@ -1,5 +1,7 @@
 import type { Player } from '../actors/player';
-import { MAX_BOLTS } from '../actors/player';
+import { url } from '../core/assets';
+import type { Input } from '../core/input';
+import { type RelicId, relic, relicCell } from '../maze/relics';
 import { PAINTS, STENCILS } from '../world/paint';
 
 const $ = <T extends HTMLElement>(q: string): T => document.querySelector<T>(q)!;
@@ -29,6 +31,16 @@ export function stencilIcons(atlas: CanvasImageSource & { width: number; height:
   }));
 }
 
+/** A relic's picture, cut from the sheet. */
+export function relicIcon(id: RelicId): HTMLElement {
+  const { c, r } = relicCell(id);
+  const i = document.createElement('i');
+  i.className = 'relic';
+  i.style.backgroundImage = `url(${url('textures/relics.webp')})`;
+  i.style.backgroundPosition = `${c * 50}% ${r * 50}%`;
+  return i;
+}
+
 export class Hud {
   private readonly root = $('#hud');
   private readonly cross = $('#cross');
@@ -43,6 +55,9 @@ export class Hud {
   private readonly life = $('.life');
   private readonly breath = $('.breath');
   private readonly boss = $('#boss');
+  private readonly relics = $('#relics');
+  private readonly foundEl = $('#found');
+  private foundFor = 0;
   private readonly stencilEls: HTMLElement[] = [];
   private readonly swatches: HTMLElement[] = [];
   private readonly seen = new Map<string, number | string>();
@@ -77,6 +92,8 @@ export class Hud {
     this.voiceEl.classList.remove('on');
     this.voiceFor = 0;
     this.boss.hidden = true;
+    this.foundEl.classList.remove('on');
+    this.foundFor = 0;
     this.seen.clear();
   }
 
@@ -97,6 +114,29 @@ export class Hud {
     this.toasts.append(d);
     while (this.toasts.childElementCount > 4) this.toasts.firstElementChild!.remove();
     window.setTimeout(() => d.remove(), 2400);
+  }
+  /** You picked up a relic: what it is, and what it does. */
+  found(id: RelicId): void {
+    const r = relic(id);
+    const text = document.createElement('div');
+    const [h, p] = [document.createElement('h3'), document.createElement('p')];
+    h.textContent = r.name;
+    p.textContent = r.does;
+    text.append(h, p);
+    this.foundEl.replaceChildren(relicIcon(id), text);
+    this.foundEl.classList.add('on');
+    this.foundFor = 6;
+  }
+  /** Name the keys or buttons for whatever you play with. */
+  labels(input: Input): void {
+    document.body.classList.toggle('pad', input.device === 'pad');
+    for (const e of document.querySelectorAll<HTMLElement>('[data-key]')) e.textContent = input.label(e.dataset.key!);
+    for (const e of document.querySelectorAll<HTMLElement>('[data-pad]')) e.textContent = input.button(e.dataset.pad!);
+    this.pick(input.stencil);
+  }
+  /** The stencil a controller will stamp. */
+  pick(n: number): void {
+    this.stencilEls.forEach((e, i) => e.classList.toggle('pick', i === n));
   }
   prompt(html: string): void {
     if (html) this.promptEl.innerHTML = html;
@@ -122,10 +162,11 @@ export class Hud {
 
   update(dt: number, p: Player, camYaw: number, foe: boolean, need: number, boss: { hp: number; max: number } | null, wind: number | null): void {
     if (this.voiceFor > 0 && (this.voiceFor -= dt) <= 0) this.voiceEl.classList.remove('on');
+    if (this.foundFor > 0 && (this.foundFor -= dt) <= 0) this.foundEl.classList.remove('on');
 
     const hp = Math.ceil(p.hp);
-    if (this.changed('hp', hp)) {
-      const t = `scaleX(${hp / 100})`;
+    if (this.changed('hp', `${hp}/${p.maxHp}`)) {
+      const t = `scaleX(${hp / p.maxHp})`;
       this.life.querySelector('b')!.style.transform = t;
       this.life.querySelector('i')!.style.transform = t;
       this.life.querySelector('span')!.textContent = String(hp);
@@ -141,7 +182,7 @@ export class Hud {
       s.querySelector('span')!.textContent = String(v);
       s.classList.toggle('none', v === 0);
       s.classList.toggle('low', k === 'bolts' && v <= low);
-      s.title = k === 'bolts' ? `${v} of ${MAX_BOLTS}` : '';
+      s.title = k === 'bolts' ? `${v} of ${p.maxBolts}` : '';
       if (typeof was === 'number' && v > was) {
         s.classList.remove('bump');
         void s.offsetWidth;
@@ -152,6 +193,14 @@ export class Hud {
       const s = $('#s-key');
       s.querySelector('span')!.textContent = need > 1 ? `${p.keys}/${need}` : p.keys ? '1' : '';
       s.classList.toggle('none', p.keys === 0);
+    }
+
+    if (this.changed('relics', `${[...p.relics].join()} ${p.coin}`)) {
+      this.relics.replaceChildren(...[...p.relics].map((id) => {
+        const i = relicIcon(id);
+        i.classList.toggle('spent', id === 'coin' && !p.coin);
+        return i;
+      }));
     }
 
     if (p.color !== this.color) {

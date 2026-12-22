@@ -12,6 +12,10 @@ export interface MapInfo {
   gate: { x: number; z: number };
   keys: readonly { x: number; z: number }[];
   chests: readonly { x: number; z: number }[];
+  spikes: readonly { x: number; z: number }[];
+  blades: readonly { x: number; z: number; dir: number }[];
+  /** False walls you know about, by the colour that gave them away. */
+  hollow: ReadonlyMap<number, number>;
   rings: readonly { a: { x: number; z: number }; b: { x: number; z: number }; color: number }[];
   me?: { x: number; z: number; yaw: number };
   title: string;
@@ -51,6 +55,9 @@ export function drawMap(canvas: HTMLCanvasElement, parchment: CanvasImageSource,
     if (!m.walls[id]) continue;
     const p = m.wallPos(id);
     const [ax, az, bx, bz] = p.horizontal ? [p.x - CELL / 2, p.z, p.x + CELL / 2, p.z] : [p.x, p.z - CELL / 2, p.x, p.z + CELL / 2];
+    const hollow = o.hollow.get(id);
+    g.strokeStyle = hollow === undefined ? INK : `#${hollow.toString(16).padStart(6, '0')}`;
+    g.setLineDash(hollow === undefined ? [] : [7, 8]);
     g.lineWidth = m.isOuter(id) ? 7 : 4.5;
     g.globalAlpha = 0.86;
     g.beginPath();
@@ -58,6 +65,7 @@ export function drawMap(canvas: HTMLCanvasElement, parchment: CanvasImageSource,
     g.quadraticCurveTo(X((ax + bx) / 2) + jit(id + 31) * 1.3, Y((az + bz) / 2) + jit(id + 53) * 1.3, X(bx) + jit(id + 11), Y(bz) + jit(id + 17));
     g.stroke();
   }
+  g.setLineDash([]);
   g.globalAlpha = 1;
 
   if (o.route.length > 1) {
@@ -74,6 +82,38 @@ export function drawMap(canvas: HTMLCanvasElement, parchment: CanvasImageSource,
     g.stroke();
     g.setLineDash([]);
   }
+
+  // Traps, as whoever drew this remembered them: teeth for the plates, a crescent for each blade.
+  g.strokeStyle = g.fillStyle = '#7d2c1a';
+  g.globalAlpha = 0.85;
+  for (const s of o.spikes) {
+    const [x, y] = [X(s.x), Y(s.z)];
+    g.beginPath();
+    for (let i = -1; i <= 1; i++) {
+      g.moveTo(x + i * 9 - 4, y + 7);
+      g.lineTo(x + i * 9, y - 8);
+      g.lineTo(x + i * 9 + 4, y + 7);
+    }
+    g.fill();
+  }
+  for (const b of o.blades) {
+    g.save();
+    g.translate(X(b.x), Y(b.z));
+    // Lying across the corridor.
+    if (b.dir % 2) g.rotate(Math.PI / 2);
+    g.beginPath();
+    g.moveTo(-12, -2);
+    g.quadraticCurveTo(0, 13, 12, -2);
+    g.quadraticCurveTo(0, 5, -12, -2);
+    g.fill();
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(0, 3);
+    g.lineTo(0, -8);
+    g.stroke();
+    g.restore();
+  }
+  g.globalAlpha = 1;
 
   // Twin circles, tied together by a thread.
   for (const r of o.rings) {

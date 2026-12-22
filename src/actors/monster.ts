@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CharacterName, PropName } from '../core/assets';
 import type { MonsterKind } from '../maze/floors';
+import { BURN, stealth } from '../maze/relics';
 import type { Ctx } from './context';
 import { Rig } from './rig';
 
@@ -59,8 +60,13 @@ export class Monster {
   readonly root = new THREE.Group();
   readonly pos: THREE.Vector3;
   hp: number;
+  readonly maxHp: number;
   yaw: number;
   state: State;
+  /** Seconds left on fire. */
+  protected burning = 0;
+  private readonly trod = new THREE.Vector2();
+  private foot = 1;
   protected t = 0;
   protected struck = false;
   protected rest = 0;
@@ -78,7 +84,8 @@ export class Monster {
     this.root.add(this.rig.root);
     this.pos = this.root.position.set(x, 0, z);
     this.yaw = this.root.rotation.y = yaw;
-    this.hp = spec.hp;
+    this.hp = this.maxHp = Math.round(spec.hp * ctx.hard.foeHp);
+    this.trod.set(x, z);
     // Old bones: a little darker than the models come, so torchlight doesn't bleach them.
     if (kind !== 'minotaur') for (const m of this.rig.materials()) if (m.map) m.color.setHex(0xa39c8e);
     if (spec.right) this.arm('handslotr', spec.right);
@@ -152,7 +159,7 @@ export class Monster {
     return maze.toward(this.pos.x, this.pos.z, player.pos.x, player.pos.z, this.spec.radius, nav);
   }
 
-  protected distance(): number {
+  distance(): number {
     const p = this.ctx.player.pos;
     return Math.hypot(p.x - this.pos.x, p.z - this.pos.z);
   }
@@ -165,15 +172,18 @@ export class Monster {
   update(dt: number): void {
     const { maze, player, nav } = this.ctx;
     this.t += dt;
+    this.smoulder(dt);
+    this.track(0.62);
     const dist = this.distance();
     const steps = nav[this.cell];
+    const hush = stealth(player.relics);
     const near = dist < 34;
     this.root.visible = near;
     const sees = dist < 22 && player.alive && maze.clear(this.pos.x, this.pos.z, player.pos.x, player.pos.z);
 
     switch (this.state) {
       case 'sleep':
-        if (player.alive && ((sees && dist < 6.5) || (steps >= 0 && steps <= 1 && dist < 4))) this.wake();
+        if (player.alive && ((sees && dist < 6.5 * hush) || (steps >= 0 && steps <= 1 && dist < 4 * hush))) this.wake();
         break;
       case 'wake':
         if (this.t > this.rig.length('Skeletons_Awaken_Floor') / 1.5) this.alert();
@@ -213,6 +223,37 @@ export class Monster {
     if (near) this.rig.update(dt);
   }
 
+  /** Fire goes on hurting after the bolt. */
+  protected smoulder(dt: number): void {
+    if (this.burning <= 0 || !this.alive) return;
+    this.burning -= dt;
+    this.hp -= BURN.rate * dt;
+    const { fx } = this.ctx;
+    const r = this.spec.radius;
+    if (Math.random() < dt * 45) fx.emit(this.pos.x, this.spec.height * (0.25 + Math.random() * 0.5), this.pos.z, 1, { kind: 'glow', color: 0xff7a22, size: [0.18, 0.42], life: [0.25, 0.6], vel: [0, 1.7, 0], speed: 0.4, grow: -0.3, spread: r, power: 1.5 });
+    if (Math.random() < dt * 6) fx.emit(this.pos.x, this.spec.height * 0.8, this.pos.z, 1, { kind: 'smoke', color: 0x2a2420, size: [0.3, 0.6], life: [0.7, 1.4], vel: [0, 1.3, 0], grow: 0.6, spread: r, alpha: 0.3 });
+    if (this.hp <= 0) this.die();
+  }
+  ignite(): void {
+    if (!this.alive) return;
+    if (this.burning <= 0) {
+      this.ctx.sound.play('ignite', { at: this.ctx.voice(this.pos.x, this.pos.z), gain: 0.8 });
+      this.ctx.fx.flash(this.pos.x, 1.6, this.pos.z, 0xff8a3a, 12, 0.7);
+    }
+    this.burning = BURN.time;
+  }
+
+  /** Leave a footprint every so often. */
+  protected track(stride: number): void {
+    if (this.state === 'sleep' || !this.alive) return;
+    const dx = this.pos.x - this.trod.x;
+    const dz = this.pos.z - this.trod.y;
+    if (dx * dx + dz * dz < stride * stride) return;
+    this.trod.set(this.pos.x, this.pos.z);
+    this.foot = -this.foot;
+    this.ctx.prints.tread(this.pos.x, this.pos.z, Math.atan2(dx, dz), this.foot, this.kind === 'minotaur');
+  }
+
   private separate(): void {
     for (const o of this.ctx.monsters) {
       if (o === this || !o.alive || o.state === 'sleep') continue;
@@ -229,19 +270,23 @@ export class Monster {
   }
 
   protected roam(dt: number): void {
-    const { maze } = this.ctx;
+    const { maze, traps } = this.ctx;
     if (this.rest > 0) {
       this.rest -= dt;
       this.rig.both(this.idle);
       return;
     }
     if (this.goal < 0) {
-      const ways = maze.exits(this.cell);
+      // They have walked here for centuries, and know where not to tread.
+      const ways = maze.exits(this.cell).filter((d) => !traps.cells.has(maze.neighbour(this.cell, d)));
       const ahead = ways.filter((d) => this.faces(this.yaw, maze.centreX(maze.neighbour(this.cell, d)), maze.centreZ(maze.neighbour(this.cell, d))) < 2);
       const pick = ahead.length ? ahead : ways;
       this.goal = pick.length ? maze.neighbour(this.cell, pick[Math.floor(Math.random() * pick.length)]) : -1;
     }
-    if (this.goal < 0) return;
+    if (this.goal < 0) {
+      this.rest = 2;
+      return;
+    }
     this.rig.both(this.spec.walkClip, { speed: 1 });
     if (this.walkTo(maze.centreX(this.goal), maze.centreZ(this.goal), this.spec.walk, dt) < 0.3) {
       this.goal = -1;
@@ -331,14 +376,14 @@ export class Monster {
     }
   }
 
-  /** Take a blow. Direction points from the attacker into the body. */
-  hurt(amount: number, dx: number, dz: number, head: boolean, heavy: boolean): void {
+  /** Take a blow. Direction points from the attacker into the body. A shield is no help against the maze itself. */
+  hurt(amount: number, dx: number, dz: number, head: boolean, heavy: boolean, by: 'you' | 'maze' = 'you'): void {
     if (!this.alive) return;
     const { sound, fx } = this.ctx;
     const at = this.ctx.voice(this.pos.x, this.pos.z);
     const asleep = this.state === 'sleep' || this.state === 'wake';
     const front = Math.cos(Math.atan2(-dx, -dz) - this.yaw) > 0.35;
-    if (this.kind === 'warrior' && front && !head && !asleep && this.state !== 'attack') {
+    if (this.kind === 'warrior' && by === 'you' && front && !head && !asleep && this.state !== 'attack') {
       // The shield eats most of it, unless you wait for the swing, aim high or get behind.
       amount *= 0.3;
       sound.play('hit_stone', { at, gain: 0.9, rate: 0.7 });
@@ -350,7 +395,7 @@ export class Monster {
     this.flash = 1;
     this.push.set(dx * (heavy ? 4.5 : 3), dz * (heavy ? 4.5 : 3));
     fx.bones(this.pos.x, head ? this.spec.height * 0.85 : 1.1, this.pos.z, head ? 12 : 7);
-    this.ctx.onHit(head, this.hp <= 0);
+    if (by === 'you') this.ctx.onHit(head, this.hp <= 0);
     if (this.hp <= 0) {
       this.die();
       return;

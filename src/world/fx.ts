@@ -8,6 +8,7 @@ attribute vec4 aColor;
 attribute float aKind;
 varying vec4 vColor;
 varying float vKind;
+varying vec2 vSeed;
 uniform float uScale;
 uniform float uFogDensity;
 void main() {
@@ -15,21 +16,39 @@ void main() {
   gl_Position = projectionMatrix * mv;
   gl_PointSize = min(aSize * uScale / max(0.1, -mv.z), 420.0);
   float fog = exp(-pow(abs(uFogDensity * 0.8 * mv.z), 2.0));
-  vColor = vec4(aColor.rgb, aColor.a * fog * smoothstep(0.25, 1.1, -mv.z));
+  float near = aKind > 1.5 ? smoothstep(0.5, 2.0, -mv.z) : smoothstep(0.25, 1.1, -mv.z);
+  vColor = vec4(aColor.rgb, aColor.a * fog * near);
   vKind = aKind;
+  // Each shard has a shape of its own, and turns only while it travels.
+  float n = fract(float(gl_VertexID) * 0.6180340);
+  vSeed = vec2(n, n * 6.28 + dot(position, vec3(2.1, 3.3, 1.7)) * (n - 0.5) * 4.0);
 }`;
 const FRAG = /* glsl */ `
 varying vec4 vColor;
 varying float vKind;
+varying vec2 vSeed;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r = length(p);
   float a;
+  float shade = 1.0;
   if (vKind < 0.5) a = pow(max(0.0, 1.0 - r), 1.8);              // glow
   else if (vKind < 1.5) a = smoothstep(1.0, 0.0, r) * 0.55;       // smoke
-  else a = step(max(abs(p.x), abs(p.y)), 0.8);                    // chip
+  else {                                                          // chip: five rough cuts and a ridge
+    float c = cos(vSeed.y);
+    float s = sin(vSeed.y);
+    p = mat2(c, -s, s, c) * p;
+    float cut = 1.0;
+    for (int i = 0; i < 5; i++) {
+      float h = fract(sin(vSeed.x * 91.7 + float(i) * 37.3) * 437.5);
+      float w = float(i) * 1.2566 + h * 0.9;
+      cut = min(cut, 0.34 + 0.42 * fract(h * 7.3) - dot(p, vec2(cos(w), sin(w))));
+    }
+    a = smoothstep(0.0, 0.06, cut);
+    shade = p.x + p.y * 0.4 > 0.06 ? 1.25 : 0.72;
+  }
   if (a * vColor.a < 0.004) discard;
-  gl_FragColor = vec4(vColor.rgb, vColor.a * a);
+  gl_FragColor = vec4(vColor.rgb * shade, vColor.a * a);
 }`;
 
 export type Speck = 'glow' | 'smoke' | 'chip';
