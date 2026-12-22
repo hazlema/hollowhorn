@@ -123,11 +123,11 @@ void main() {
   float lit = smoothstep(0.0, 0.05, uCharge * 1.06 - turn) * step(0.001, uCharge);
   float breath = 0.82 + 0.18 * sin(uTime * 1.7);
   float line = rim * (mix(0.1, 0.8 * breath, uLive) + lit * 1.9) + heart * (mix(0.07, 0.6 * breath, uLive) + uCharge * uCharge * 2.0);
-  float haze = pow(1.0 - r, 1.3) * (0.2 * uLive * breath + 0.9 * uCharge * uCharge);
+  float haze = pow(max(0.0, 1.0 - r), 1.3) * (0.2 * uLive * breath + 0.9 * uCharge * uCharge);
   // The heart of a line burns towards white.
   vec3 hot = mix(uColor, vec3(1.0), 0.08 + 0.14 * uCharge);
   vec3 glow = hot * line * 1.9 + uColor * haze;
-  float fade = exp(-pow(vD * uFog * 0.8, 2.0));
+  float fade = exp(-pow(abs(vD * uFog * 0.8), 2.0));
   // Cut into the stone, so it still shows when it is dark.
   float carve = max(rim, heart) * 0.62 + smoothstep(1.0, 0.9, r) * 0.3;
   gl_FragColor = vec4(glow * fade, carve * fade);
@@ -161,11 +161,12 @@ void main() {
   float h = hash(i);
   float tall = mix(0.16, 0.42, h) * (0.8 + 0.2 * sin(uTime * (1.0 + h * 2.0) + h * 40.0)) + uCharge * 0.6;
   float up = 1.0 - vUv.y / tall;
-  float streak = up > 0.0 ? pow(up, 1.6) * smoothstep(0.5, 0.1, abs(fract(vUv.x * n) - 0.5)) : 0.0;
-  float sheet = pow(1.0 - vUv.y, 5.0) * 0.5;
+  float streak = pow(max(0.0, up), 1.6) * smoothstep(0.5, 0.1, abs(fract(vUv.x * n) - 0.5));
+  // Along the rim, antialiasing reads a little past the top, where this would be less than nothing.
+  float sheet = pow(max(0.0, 1.0 - vUv.y), 5.0) * 0.5;
   float a = (streak * (0.35 + 0.65 * h) + sheet) * (0.42 * uLive + 0.5 * uCharge * uCharge);
   // Fade out right in front of your nose.
-  a *= smoothstep(0.4, 1.6, vD) * exp(-pow(vD * uFog * 0.8, 2.0));
+  a *= smoothstep(0.4, 1.6, vD) * exp(-pow(abs(vD * uFog * 0.8), 2.0));
   gl_FragColor = vec4(mix(uColor, vec3(1.0), 0.04 + 0.08 * uCharge) * a, 1.0);
 }`;
 

@@ -65,7 +65,7 @@ function beamMat(hex: number): THREE.ShaderMaterial {
       void main() {
         float f = pow(abs(dot(normalize(vN), normalize(vec3(vV.x, 0.0, vV.z)))), 2.5);
         float s = 0.75 + 0.25 * sin(vUv.x * 25.0 + uTime * 1.7) * sin(vUv.y * 9.0 - uTime * 2.0);
-        gl_FragColor = vec4(uColor * f * s * pow(1.0 - vUv.y, 1.4) * 0.5, 1.0);
+        gl_FragColor = vec4(uColor * f * s * pow(max(0.0, 1.0 - vUv.y), 1.4) * 0.5, 1.0);
       }`,
   });
 }

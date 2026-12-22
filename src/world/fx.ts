@@ -14,7 +14,7 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = min(aSize * uScale / max(0.1, -mv.z), 420.0);
-  float fog = exp(-pow(uFogDensity * 0.8 * -mv.z, 2.0));
+  float fog = exp(-pow(abs(uFogDensity * 0.8 * mv.z), 2.0));
   vColor = vec4(aColor.rgb, aColor.a * fog * smoothstep(0.25, 1.1, -mv.z));
   vKind = aKind;
 }`;

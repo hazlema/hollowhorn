@@ -236,7 +236,7 @@ const FRAG_BODY = /* glsl */ `
     #else
       const float NEAR = 2.3;
     #endif
-    float glare = pow(min(1.0, distance(vTW, uHero) / NEAR), 1.35);
+    float glare = pow(max(0.0, min(1.0, distance(vTW, uHero) / NEAR)), 1.35);
     reflectedLight.directDiffuse *= glare;
     reflectedLight.directSpecular *= glare;
   #endif
@@ -247,7 +247,7 @@ const FRAG_BODY = /* glsl */ `
   vec2 td = tm.rg / max(tm.b, 0.001);
   vec3 tl = normalize(vec3(td.x, (2.7 - vTW.y) * 0.32 + 0.05, td.y) + 1e-4);
   float wrap = dot(wn, tl) * 0.5 + 0.5;
-  float fall = exp(-pow((vTW.y - 2.5) / 3.0, 2.0));
+  float fall = exp(-pow(abs((vTW.y - 2.5) / 3.0), 2.0));
   reflectedLight.directDiffuse += diffuseColor.rgb * uTorchColor * tm.b * flick * wrap * wrap * fall;
   // Rune light comes up from the floor.
   vec2 gm = texture2D(uGlowMap, tp / uMazeSize).rg;
@@ -264,7 +264,7 @@ const FRAG_BODY = /* glsl */ `
     reflectedLight.indirectDiffuse *= seam;
   #endif
   #ifdef MAZE_RIM
-    float rim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.0);
+    float rim = pow(max(0.0, 1.0 - saturate(dot(normal, geometryViewDir))), 3.0);
     totalEmissiveRadiance += rim * (uRim + uTorchColor * tm.b * 0.22) * (0.4 + 0.6 * saturate(wn.y + 0.5));
   #endif
 }

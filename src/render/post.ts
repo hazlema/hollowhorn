@@ -48,6 +48,16 @@ const GRADE = {
     }`,
 };
 
+/**
+ * Bloom spreads bright pixels, and three.js lets one that is not a number count as the brightest there can be. On
+ * some graphics cards a single one would then white out the screen, so leave those out.
+ */
+export function skipBroken(brightPass: string): string {
+  return brightPass.replace(/vec4 texel = clamp\( texture2D\( tDiffuse, vUv \), 0\.0, 65504\.0 \);/, `vec4 texel = texture2D( tDiffuse, vUv );
+    if ( any( isnan( texel ) ) || any( isinf( texel ) ) ) texel = vec4( 0.0 );
+    texel = clamp( texel, 0.0, 65504.0 );`);
+}
+
 /** Bloom, tone mapping and grading. Drops resolution by itself if the machine can't keep up. */
 export class Post {
   private readonly composer: EffectComposer;
@@ -64,6 +74,8 @@ export class Post {
     this.composer = new EffectComposer(renderer, target);
     this.pass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.65, 0.92);
+    const bright = this.bloom.materialHighPassFilter;
+    bright.fragmentShader = skipBroken(bright.fragmentShader);
     this.grade = new ShaderPass(GRADE);
     this.composer.addPass(this.pass);
     this.composer.addPass(this.bloom);

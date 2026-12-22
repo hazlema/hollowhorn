@@ -71,7 +71,7 @@ void main() {
   if (a < 0.01) discard;
   // Alchemist's paint gives off its own light, brightest while wet.
   vec3 c = vColor * (0.78 + 0.9 * vFresh);
-  float fog = 1.0 - exp(-pow(uFogDensity * 0.72 * vFog, 2.0));
+  float fog = 1.0 - exp(-pow(abs(uFogDensity * 0.72 * vFog), 2.0));
   gl_FragColor = vec4(mix(c, uFogColor, fog), a * 0.94);
 }`;
 

@@ -104,14 +104,14 @@ void main() {
   float t = uTime + vSeed;
   float n = noise(vec2(p.x * 2.2 + vSeed, p.y * 2.6 - t * 3.1)) * 0.65 + noise(vec2(p.x * 5.0, p.y * 6.0 - t * 5.2)) * 0.35;
   p.x += (n - 0.5) * 0.75 * p.y;
-  float body = 1.0 - abs(p.x) / (0.62 * pow(max(1.0 - p.y, 0.0), 0.75) * smoothstep(-0.05, 0.22, p.y) + 0.001);
+  float body = 1.0 - abs(p.x) / (0.62 * pow(max(0.0, 1.0 - p.y), 0.75) * smoothstep(-0.05, 0.22, p.y) + 0.001);
   float a = smoothstep(0.0, 0.55, body * (0.65 + n * 0.8));
   float core = smoothstep(0.35, 1.0, body * (1.15 - p.y));
   vec3 col = mix(uCool, uHot, core) * (1.1 + core * 1.7);
   // Soft glow around the flame.
   vec2 g = vec2(vUv.x * 2.0 - 1.0, (vUv.y - 0.32) * 2.0);
   float halo = exp(-dot(g, g) * 5.0) * 0.16;
-  float fade = exp(-pow(vDist * uFog * 0.8, 2.0));
+  float fade = exp(-pow(abs(vDist * uFog * 0.8), 2.0));
   float edge = smoothstep(1.0, 0.75, abs(vUv.x * 2.0 - 1.0)) * smoothstep(0.0, 0.08, vUv.y);
   gl_FragColor = vec4((col * a + uCool * halo * edge) * fade * vNear, 1.0);
 }`;
