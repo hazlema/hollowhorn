@@ -50,6 +50,8 @@ export const KINDS: Record<Exclude<MonsterKind, 'minotaur'>, Kind> = {
   },
 };
 
+/** The same creature in more of a hurry. */
+export const hasty = (k: Kind, pace: number): Kind => ({ ...k, run: k.run * pace, attackSpeed: k.attackSpeed * pace, rest: k.rest / pace });
 /** The same creature, but bigger, tougher and harder on you. */
 export const mighty = (k: Kind): Kind => ({ ...k, hp: k.hp * 2.4, scale: k.scale * 1.22, height: k.height * 1.2, headAt: k.headAt * 1.2, radius: k.radius * 1.1, damage: k.damage * 1.25, range: k.range * 1.1 });
 
@@ -82,6 +84,7 @@ export const turn = (from: number, to: number, step: number): number => {
 };
 
 export class Monster {
+  readonly spec: Kind;
   readonly rig: Rig;
   readonly root = new THREE.Group();
   readonly pos: THREE.Vector3;
@@ -113,7 +116,8 @@ export class Monster {
   private readonly sniffed = new Map<number, number>();
   private smell: Whiff | null = null;
 
-  constructor(protected readonly ctx: Ctx, readonly kind: MonsterKind, readonly spec: Kind, x: number, z: number, yaw: number, asleep: boolean) {
+  constructor(protected readonly ctx: Ctx, readonly kind: MonsterKind, kin: Kind, x: number, z: number, yaw: number, asleep: boolean) {
+    const spec = (this.spec = hasty(kin, ctx.hard.pace));
     this.rig = new Rig(ctx.assets.character(spec.model), ctx.assets.shared);
     this.rig.root.scale.setScalar(spec.scale);
     this.root.add(this.rig.root);

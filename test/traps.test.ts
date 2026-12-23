@@ -167,6 +167,7 @@ describe('difficulty', () => {
       expect(kinder(b)).toBe(a);
       for (const k of ['hurt', 'foes', 'foeHp'] as const) expect(b[k]).toBeGreaterThan(a[k]);
       for (const k of ['supplies', 'mercy', 'warning', 'heal'] as const) expect(b[k]).toBeLessThan(a[k]);
+      for (const k of ['pace', 'wits'] as const) expect(b[k]).toBeGreaterThanOrEqual(a[k]);
     }
     expect(kinder(DIFFICULTIES[0])).toBeNull();
   });

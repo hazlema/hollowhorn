@@ -41,7 +41,7 @@ A third-person labyrinth crawl in three.js. Three floors, a flask of glowing pai
 
 **Relics** last until the end of the run. Each floor has two in gold chests, one of them behind a false wall, and some deeds pay with another. There are nine in all, so every run is different: bolts that set things alight, boots that wake nothing, a lantern that shows footprints, a coin that turns death away once a floor, and five more.
 
-**Three difficulties.** Gentle, Fair and Cruel. If you die you can carry on at a kinder one.
+**Four difficulties.** Gentle, Fair, Cruel and Merciless. If you die you can carry on at a kinder one.
 
 ## Run it yourself
 
@@ -83,7 +83,7 @@ The game switches as soon as you touch the other one, and shows PlayStation and 
 - `src/world` draws a floor: walls, baked torchlight, paint, rune circles, traps, false walls, pickups, projectiles, particles.
 - `src/actors` holds the player, camera, skeletons and Minotaur.
 - `src/game.ts` runs one floor. `src/main.ts` handles menus, saving and the frame loop.
-- Floor size, monsters, supplies, traps and hidden rooms are set in `src/maze/floors.ts`, and the three difficulties in `src/maze/difficulty.ts`. Colours and light are in `src/world/themes.ts`.
+- Floor size, monsters, supplies, traps and hidden rooms are set in `src/maze/floors.ts`, and the four difficulties in `src/maze/difficulty.ts`. Colours and light are in `src/world/themes.ts`.
 
 Add `?seed=123` to the address to get the same mazes every time. `?test` exposes the game to scripts and stops the clock.
 

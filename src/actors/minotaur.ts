@@ -202,7 +202,7 @@ export class Minotaur extends Monster {
     }
   }
   private swingSpeed(): number {
-    return (this.enraged ? 1.25 : 1) * (this.clip === '2H_Melee_Attack_Spin' ? 1.35 : this.clip === '2H_Melee_Attack_Slice' ? 0.85 : 1.15);
+    return this.ctx.hard.pace * (this.enraged ? 1.25 : 1) * (this.clip === '2H_Melee_Attack_Spin' ? 1.35 : this.clip === '2H_Melee_Attack_Slice' ? 0.85 : 1.15);
   }
 
   private stomp(dt: number, gap: number, power: number): void {
@@ -354,7 +354,7 @@ export class Minotaur extends Monster {
           }
         }
         if (p >= 1) {
-          this.cool = this.enraged ? 0.7 : 1.3;
+          this.cool = (this.enraged ? 0.7 : 1.3) / this.ctx.hard.pace;
           this.go('stalk');
         }
         break;
@@ -401,7 +401,7 @@ export class Minotaur extends Monster {
       this.ctx.scent.spend(this.red);
       this.red = null;
       // It takes a while to be fooled again.
-      this.wise = 9;
+      this.wise = 9 * this.ctx.hard.wits;
       this.reel = 1.5;
     }
     if (this.distance() < 30) this.ctx.once('dazed', 'It reels. While it does, every wound goes twice as deep.', 5);
@@ -431,7 +431,7 @@ export class Minotaur extends Monster {
       this.ctx.say('It is bleeding, and it is angry.', 4);
     } else if (by === 'maze' && !this.dazed && this.pinned <= 0) {
       // Spikes and blades stop even this one for a moment.
-      this.pinned = 7;
+      this.pinned = 7 * this.ctx.hard.wits;
       this.red = null;
       this.reel = -1.2;
       this.go('dazed');
