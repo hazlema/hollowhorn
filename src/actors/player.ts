@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Input } from '../core/input';
 import { BREAD, BROTH, type Bow, bow, type BowId, type CloakId, FIGS, FOODS, food, type FoodId, HAUNCH } from '../maze/loot';
 import type { Hit } from '../maze/maze';
-import { COIN_HP, knifeBlow, maxBolts, maxHp, type RelicId, reloadTime, stepNoise } from '../maze/relics';
+import { backstab, COIN_HP, knifeBlow, maxBolts, maxHp, type RelicId, reloadTime, stepNoise } from '../maze/relics';
 import { wear } from '../world/dye';
 import { litBy, shared } from '../world/light';
 import { PAINTS, STENCILS } from '../world/paint';
@@ -635,14 +635,23 @@ export class Player {
     const sx = Math.sin(this.yaw);
     const sz = Math.cos(this.yaw);
     let hit = false;
+    let backs = false;
     for (const m of monsters) {
       if (!m.alive) continue;
       const dx = m.pos.x - this.pos.x;
       const dz = m.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz) || 1;
       if (d > 1.75 + m.spec.radius || (dx * sx + dz * sz) / d < 0.35 || !maze.clear(this.pos.x, this.pos.z, m.pos.x, m.pos.z)) continue;
-      m.hurt(blow.damage, dx / d, dz / d, false, false);
+      const deep = backstab(m.kind, m.yaw, dx / d, dz / d);
+      const blocked = m.guards(dx / d, dz / d);
+      m.hurt(blow.damage * deep, dx / d, dz / d, false, false);
       hit = true;
+      if (deep > 1) {
+        backs = true;
+        fx.bones(m.pos.x, 1.3, m.pos.z, 12);
+        sound.play('hit_bone', { gain: 1, rate: 0.65 });
+        if (m.alive) this.ctx.once('back', 'Right between the shoulders. A knife in the back goes three times as deep.', 4.5);
+      } else if (blocked && m.alive) this.ctx.once('shield', `Its shield turns the knife. Roll past it as it swings (${this.ctx.key('Space')}), and go for the back.`, 5);
       if (blow.heals && this.hp < this.maxHp) {
         this.hp = Math.min(this.maxHp, this.hp + blow.heals);
         fx.emit(m.pos.x, 1.2, m.pos.z, 9, { kind: 'glow', color: 0xff3040, size: [0.06, 0.14], life: [0.35, 0.6], vel: [-dx * 1.8, 0.2, -dz * 1.8], speed: 0.6, power: 1.8 });
@@ -659,7 +668,7 @@ export class Player {
       }
     }
     if (hit) {
-      sound.play('hit_bone', { gain: 0.8 });
+      if (!backs) sound.play('hit_bone', { gain: 0.8 });
       return;
     }
     // Nothing alive in the way: perhaps the wall gives.

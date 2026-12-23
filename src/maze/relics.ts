@@ -1,3 +1,4 @@
+import type { MonsterKind } from './floors';
 import { Rng } from '../core/rng';
 
 /** Things that change how you play, kept until the run ends. In the order of the picture sheet. */
@@ -39,6 +40,10 @@ export const stepNoise = (r: Relics, sprinting: boolean): number => (r.has('boot
 /** How close you may come to something asleep, as a share of the usual distance. */
 export const stealth = (r: Relics): number => (r.has('boots') ? 0.45 : 1);
 export const knifeBlow = (r: Relics): { damage: number; heals: number } => (r.has('knife') ? { damage: 38, heals: 7 } : { damage: 20, heals: 0 });
+/** Is the blow going into its back? The direction points from you into it. */
+export const behind = (yaw: number, dx: number, dz: number): boolean => Math.cos(Math.atan2(dx, dz) - yaw) > 0.35;
+/** Times the knife's damage. The Minotaur's hide is too thick for it to matter where. */
+export const backstab = (kind: MonsterKind, yaw: number, dx: number, dz: number): number => (kind !== 'minotaur' && behind(yaw, dx, dz) ? 3 : 1);
 /** Fire does its work after the bolt: damage each second, for so many seconds. */
 export const BURN = { rate: 7, time: 3 } as const;
 /** Health you are left with when the ferryman refuses you. */

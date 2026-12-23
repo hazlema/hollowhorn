@@ -456,6 +456,11 @@ export class Monster {
     }
   }
 
+  /** Is the shield between it and a blow from there? Not while it swings, sleeps or has its back turned. */
+  guards(dx: number, dz: number): boolean {
+    return this.kind === 'warrior' && this.state !== 'attack' && this.state !== 'sleep' && this.state !== 'wake' && Math.cos(Math.atan2(-dx, -dz) - this.yaw) > 0.35;
+  }
+
   /** Take a blow. Direction points from the attacker into the body. A shield is no help against the maze itself. */
   hurt(amount: number, dx: number, dz: number, head: boolean, heavy: boolean, by: 'you' | 'maze' = 'you'): void {
     if (!this.alive) return;
@@ -463,8 +468,7 @@ export class Monster {
     const at = this.ctx.voice(this.pos.x, this.pos.z);
     const asleep = this.state === 'sleep' || this.state === 'wake';
     if (by === 'you' && this.nosing) amount *= 2;
-    const front = Math.cos(Math.atan2(-dx, -dz) - this.yaw) > 0.35;
-    if (this.kind === 'warrior' && by === 'you' && front && !head && !asleep && this.state !== 'attack') {
+    if (by === 'you' && !head && this.guards(dx, dz)) {
       // The shield eats most of it, unless you wait for the swing, aim high or get behind.
       amount *= 0.3;
       sound.play('hit_stone', { at, gain: 0.9, rate: 0.7 });
