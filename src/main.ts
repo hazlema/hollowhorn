@@ -5,15 +5,18 @@ import '@fontsource/im-fell-english/latin-400-italic.css';
 import './style.css';
 import { freshStats, type Stats } from './actors/context';
 import { type Carry, freshCarry } from './actors/player';
-import { Assets, url } from './core/assets';
+import { ARTIFACT, Assets, url } from './core/assets';
 import { type Music, Sound } from './core/audio';
 import { Input } from './core/input';
 import { Game, type Outcome } from './game';
 import { DIFFICULTIES, type Difficulty, difficulty, type DifficultyId, kinder } from './maze/difficulty';
+import { PER_FLOOR } from './maze/deeds';
 import { FLOORS } from './maze/floors';
-import { maxHp, relic } from './maze/relics';
+import { bow, cloak, CLOAKS, type CloakId } from './maze/loot';
+import { maxHp, relic, RELICS } from './maze/relics';
 import { Post } from './render/post';
-import { Hud, relicIcon, stencilIcons } from './ui/hud';
+import { dye } from './world/dye';
+import { bowIcon, Hud, relicIcon, stencilIcons } from './ui/hud';
 import { drawMap } from './ui/map';
 import { photoName, savePhoto } from './ui/photo';
 
@@ -55,7 +58,7 @@ const store = {
 };
 
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-function table(dl: HTMLElement, s: Stats, rooms: number, more: [string, string][] = []): void {
+function table(dl: HTMLElement, s: Stats, rooms: number, deeds: number, more: [string, string][] = []): void {
   const rows: [string, string][] = [
     ['Time', clock(s.time)],
     ['Laid to rest', String(s.kills)],
@@ -63,6 +66,7 @@ function table(dl: HTMLElement, s: Stats, rooms: number, more: [string, string][
     ['Walked', `${Math.round(s.walked)} m`],
     ['Wounds taken', String(Math.round(s.hurt))],
     ['Hidden rooms', `${s.secrets} of ${rooms}`],
+    ['Deeds', `${s.deeds} of ${deeds}`],
     ...more,
   ];
   dl.replaceChildren(...rows.flatMap(([a, b]) => {
@@ -101,6 +105,8 @@ async function boot(): Promise<void> {
   const hud = new Hud(icons);
   const game = new Game(assets, input, sound, renderer, post, hud);
   const test = params.has('test');
+  // An artifact's page may not save files.
+  if (ARTIFACT) document.querySelectorAll('.photo').forEach((e) => e.remove());
   let paused = false;
   let total = freshStats();
   const pads = (): (Gamepad | null)[] => (document.hasFocus() || test ? [...(navigator.getGamepads?.() ?? [])] : []);
@@ -146,6 +152,33 @@ async function boot(): Promise<void> {
   const capture = (): void => {
     if (!test && input.device === 'keys') void input.lock();
   };
+  /** Every cloak you have ever found is yours, whatever becomes of the run. */
+  const { own = [], worn = 'moss' } = store.get<{ own?: CloakId[]; worn?: CloakId }>('cloaks') ?? {};
+  for (const id of own) game.cloaks.add(cloak(id).id);
+  game.dress(game.cloaks.has(worn) ? worn : 'moss');
+  const keepCloaks = (): void => {
+    if (!test) store.set('cloaks', { own: [...game.cloaks], worn: game.worn });
+  };
+  const dressing = (): void => {
+    const mine = CLOAKS.filter((c) => game.cloaks.has(c.id));
+    $('#wardrobe').hidden = mine.length < 2;
+    $('#wardrobe em').textContent = cloak(game.worn).name;
+    $('#wardrobe div').replaceChildren(...mine.map((c) => {
+      const b = document.createElement('button');
+      b.ariaLabel = b.title = c.name;
+      b.classList.toggle('on', c.id === game.worn);
+      b.style.setProperty('--c', `#${c.hex.toString(16).padStart(6, '0')}`);
+      b.addEventListener('click', () => {
+        game.dress(c.id);
+        keepCloaks();
+        for (const o of $('#wardrobe div').children) o.classList.toggle('on', o === b);
+        $('#wardrobe em').textContent = c.name;
+        // Behind the menu, so you see it on.
+        game.render(0);
+      });
+      return b;
+    }));
+  };
   const resume = (): void => {
     paused = false;
     show(null);
@@ -159,15 +192,19 @@ async function boot(): Promise<void> {
     game.running = input.enabled = false;
     input.unlock();
     $('#pause .where').textContent = `${game.spec.name}, on ${game.hard.name}`;
-    $('#pause .kept').replaceChildren(...[...game.ctx!.player.relics].map((id) => {
+    const { player } = game.ctx!;
+    const arm = bowIcon(player.bow.id);
+    const had = [...player.relics].map((id) => ({ ...relic(id), icon: relicIcon(id) }));
+    $('#pause .kept').replaceChildren(...[...(arm ? [{ ...player.bow, icon: arm }] : []), ...had].map((k) => {
       const [row, text, b, s] = [document.createElement('div'), document.createElement('div'), document.createElement('b'), document.createElement('span')];
-      b.textContent = relic(id).name;
-      s.textContent = relic(id).does;
+      b.textContent = k.name;
+      s.textContent = k.does;
       text.append(b, s);
       text.style.display = 'block';
-      row.append(relicIcon(id), text);
+      row.append(k.icon, text);
       return row;
     }));
+    dressing();
     show('pause');
   };
   input.onLockLost = pause;
@@ -250,19 +287,31 @@ async function boot(): Promise<void> {
     total = { ...game.total };
     if (o === 'won') {
       store.set('save', null);
-      table($('#won dl'), total, FLOORS.reduce((n, f) => n + f.secrets, 0), [/* one in the open and one hidden on every floor */ ['Relics', `${c.player.relics.size} of ${FLOORS.length * 2}`], ['Difficulty', game.hard.name]]);
+      table($('#won dl'), total, FLOORS.reduce((n, f) => n + f.secrets, 0), FLOORS.length * PER_FLOOR, [['Relics', `${c.player.relics.size} of ${RELICS.length}`], ['Difficulty', game.hard.name]]);
       sound.playAmbience(null);
       sound.playMusic('victory');
       show('won');
       return;
     }
     $('#clear h2').textContent = `${game.spec.name} is behind you`;
-    table($('#clear dl'), c.stats, game.plan.secrets.length);
+    table($('#clear dl'), c.stats, game.plan.secrets.length, game.deeds.length);
     drawMap($<HTMLCanvasElement>('#clear canvas'), parchment, icons, game.mapInfo(false));
     show('clear');
   };
 
-  game.onRelic = (id) => hud.found(id);
+  game.onRelic = (id) => hud.found(relicIcon(id), relic(id).name, relic(id).does);
+  game.onBow = (id) => {
+    const i = bowIcon(id);
+    if (i) hud.found(i, bow(id).name, bow(id).does);
+  };
+  game.onCloak = (id) => {
+    keepCloaks();
+    const img = assets.tex2('goods').image as HTMLImageElement;
+    const n = img.width / 3;
+    const i = dye(img, n, n * 2, n, n, cloak(id).hex).all;
+    i.className = 'relic';
+    hud.found(i, `${cloak(id).name} cloak`, 'Yours for good. Change cloaks in the pause menu.');
+  };
   input.onDevice = () => hud.labels(input);
   input.onStencil = () => hud.pick(input.stencil);
   hud.labels(input);
@@ -309,7 +358,7 @@ async function boot(): Promise<void> {
   click('#b-quit', title);
   const again = (): void => {
     const e = game.entry;
-    void enter(game.floor, { ...e, hp: maxHp(new Set(e.relics)), bolts: Math.max(game.hard.bolts, e.bolts), medkits: Math.max(game.hard.medkits, e.medkits) });
+    void enter(game.floor, { ...e, hp: maxHp(new Set(e.relics)) + e.vigor, bolts: Math.max(game.hard.bolts, e.bolts), medkits: Math.max(game.hard.medkits, e.medkits) });
   };
   click('#b-retry', again);
   click('#b-mercy', () => {
@@ -393,7 +442,7 @@ async function boot(): Promise<void> {
       const jolt = game.fx.shake - shook;
       if (jolt > 0.05) input.rumble(game.fx.shake * 0.9, game.fx.shake * 0.6, 90 + game.fx.shake * 220);
       game.render(real);
-      if (input.pressed('KeyP')) void photo();
+      if (!ARTIFACT && input.pressed('KeyP')) void photo();
       input.endFrame();
     }
   });

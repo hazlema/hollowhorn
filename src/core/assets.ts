@@ -5,6 +5,9 @@ import { litBy } from '../world/light';
 
 const base = import.meta.env.BASE_URL;
 export const url = (p: string): string => `${base}${p}`;
+/** Built with `npm run build:artifact`, to run as a claude.ai artifact. */
+export const ARTIFACT = import.meta.env.MODE === 'artifact';
+const model = (n: string): string => url(`models/${n}.${ARTIFACT ? 'json' : 'glb'}`);
 
 export interface CharacterProto {
   scene: THREE.Object3D;
@@ -18,7 +21,7 @@ export interface PropProto {
 const CHARACTERS = ['rogue', 'bull', 'skeleton_minion', 'skeleton_rogue', 'skeleton_warrior', 'skeleton_mage'] as const;
 const PROPS = ['torch', 'torch_mounted', 'barrel_large', 'box_large', 'crates_stacked', 'keg', 'key', 'candle_triple', 'rubble_half',
   'sword_shield_broken', 'bolt', 'skeleton_blade', 'skeleton_axe', 'skeleton_shield_large_a', 'skeleton_staff'] as const;
-const TEXTURES = ['paint', 'tapestries', 'sky', 'relics'] as const;
+const TEXTURES = ['paint', 'tapestries', 'sky', 'relics', 'goods'] as const;
 
 export type CharacterName = (typeof CHARACTERS)[number];
 export type PropName = (typeof PROPS)[number];
@@ -28,10 +31,13 @@ export class Assets {
   readonly props = new Map<PropName, PropProto>();
   readonly chests = new Map<'chest' | 'chest_gold', THREE.Object3D>();
   readonly textures = new Map<string, THREE.Texture>();
-  // Embedded pictures load through <img>. The default fetches them as blobs, which strict hosts block.
+  // Pictures load through <img>. The default fetches embedded ones as blobs, which strict hosts block.
   private readonly gltf = new GLTFLoader().register((parser) => {
-    (parser as unknown as { textureLoader: THREE.TextureLoader }).textureLoader = new THREE.TextureLoader();
-    return { name: 'plain-images' };
+    const inner = parser as unknown as { textureLoader: THREE.TextureLoader; loadBuffer(i: number): Promise<ArrayBuffer> };
+    inner.textureLoader = new THREE.TextureLoader();
+    const open = parser.json as OpenModel;
+    if (open.numbers) inner.loadBuffer = async () => pack(open);
+    return { name: 'house-rules' };
   });
   private readonly tex = new THREE.TextureLoader();
   anisotropy = 8;
@@ -41,15 +47,15 @@ export class Assets {
   async load(progress: (done: number, total: number) => void): Promise<void> {
     const jobs: (() => Promise<void>)[] = [
       ...CHARACTERS.map((n) => async () => {
-        const g = await this.gltf.loadAsync(url(`models/${n}.glb`));
+        const g = await this.gltf.loadAsync(model(n));
         this.characters.set(n, { scene: mergeSkinned(g.scene), clips: new Map(g.animations.map((a) => [a.name, a])) });
       }),
       ...PROPS.map((n) => async () => {
-        const g = await this.gltf.loadAsync(url(`models/${n}.glb`));
+        const g = await this.gltf.loadAsync(model(n));
         this.props.set(n, flatten(g.scene));
       }),
       ...(['chest', 'chest_gold'] as const).map((n) => async () => {
-        const g = await this.gltf.loadAsync(url(`models/${n}.glb`));
+        const g = await this.gltf.loadAsync(model(n));
         g.scene.traverse((o) => {
           if (o instanceof THREE.Mesh) o.material = litBy(tidy(o.material as THREE.MeshStandardMaterial), 'thing');
         });
@@ -108,6 +114,25 @@ export class Assets {
     if (!p) throw new Error(`Character not loaded: ${name}`);
     return p;
   }
+}
+
+/** A model unpacked by tools/open-models.mjs: one list of numbers for each accessor, instead of a binary buffer. */
+interface OpenModel {
+  numbers?: number[][];
+  accessors: { bufferView: number; componentType: number }[];
+  bufferViews: { byteOffset: number }[];
+  buffers: { byteLength: number }[];
+}
+const KINDS: Record<number, new (b: ArrayBuffer, at: number, n: number) => { set(v: number[]): void }> = {
+  5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5126: Float32Array,
+};
+function pack(m: OpenModel): ArrayBuffer {
+  const out = new ArrayBuffer(m.buffers[0].byteLength);
+  m.numbers!.forEach((list, i) => {
+    const a = m.accessors[i];
+    new KINDS[a.componentType](out, m.bufferViews[a.bufferView].byteOffset, list.length).set(list);
+  });
+  return out;
 }
 
 function tidy(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {

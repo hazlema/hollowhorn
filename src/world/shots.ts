@@ -1,10 +1,23 @@
 import * as THREE from 'three';
 import type { Ctx } from '../actors/context';
+import type { Monster } from '../actors/monster';
 
 const SPEED = 46;
 const FIRE_SPEED = 10.5;
 
+/** How one bolt behaves. Left out, it is a plain one. */
+export interface Load {
+  damage?: number;
+  pierces?: boolean;
+  /** Can it be pulled out of a wall again? */
+  keeps?: boolean;
+  /** Shared by bolts that leave together, so that they count as one shot. */
+  volley?: { landed: boolean; fired: boolean };
+}
 interface Bolt {
+  load: Required<Load>;
+  /** Everything it has gone through. */
+  through: Set<Monster>;
   mesh: THREE.Mesh;
   p: THREE.Vector3;
   d: THREE.Vector3;
@@ -45,7 +58,7 @@ export class Shots {
     }
   }
 
-  fire(from: THREE.Vector3, to: THREE.Vector3): void {
+  fire(from: THREE.Vector3, to: THREE.Vector3, load: Load = {}): void {
     const d = to.clone().sub(from);
     if (d.lengthSq() < 0.01) return;
     d.normalize();
@@ -54,8 +67,10 @@ export class Shots {
     mesh.position.copy(from);
     mesh.quaternion.setFromUnitVectors(POINT, d);
     this.group.add(mesh);
-    this.bolts.push({ mesh, p: mesh.position, d, life: 2.5, stuck: false, wall: -1 });
-    this.ctx.stats.fired++;
+    const full = { damage: 40, pierces: false, keeps: true, volley: { landed: false, fired: false }, ...load };
+    this.bolts.push({ load: full, through: new Set(), mesh, p: mesh.position, d, life: 2.5, stuck: false, wall: -1 });
+    if (!full.volley.fired) this.ctx.stats.fired++;
+    full.volley.fired = true;
   }
 
   fireball(x: number, y: number, z: number, dx: number, dy: number, dz: number, damage: number): void {
@@ -87,6 +102,7 @@ export class Shots {
       let near = hit ? hit.t : step;
       let target: { m: (typeof monsters)[number]; head: boolean } | null = null;
       for (const m of monsters) {
+        if (b.through.has(m)) continue;
         const h = m.hitBy(b.p.x, b.p.y, b.p.z, b.d.x, b.d.y, b.d.z, near);
         if (h) {
           near = h.t;
@@ -114,11 +130,15 @@ export class Shots {
       }
       if (target) {
         const l = Math.hypot(b.d.x, b.d.z) || 1;
-        target.m.hurt(target.head ? 80 : 40, b.d.x / l, b.d.z / l, target.head, true);
+        target.m.hurt(b.load.damage * (target.head ? 2 : 1) * 0.7 ** b.through.size, b.d.x / l, b.d.z / l, target.head, true);
         if (ember) target.m.ignite();
         sound.play('hit_bone', { at: this.ctx.voice(target.m.pos.x, target.m.pos.z), gain: 1, rate: target.head ? 1.25 : 1 });
-        this.ctx.stats.landed++;
-        b.life = 0;
+        if (!b.load.volley.landed) this.ctx.stats.landed++;
+        b.load.volley.landed = true;
+        if (b.load.pierces) {
+          b.through.add(target.m);
+          b.p.addScaledVector(b.d, near);
+        } else b.life = 0;
         continue;
       }
       if (hit && hit.t <= step) {
@@ -132,7 +152,7 @@ export class Shots {
         sound.play('hit_stone', { at: this.ctx.voice(hit.x + hit.nx * 0.3, hit.z + hit.nz * 0.3), gain: 0.8 });
         this.ctx.noise(maze.cellAt(hit.x + hit.nx * 0.3, hit.z + hit.nz * 0.3), 2);
         // Half of them snap. The rest can be pulled out again.
-        if (hit.kind !== 'ceiling' && hit.y < 2.8 && Math.random() < 0.55) {
+        if (b.load.keeps && hit.kind !== 'ceiling' && hit.y < 2.8 && Math.random() < 0.55) {
           b.stuck = true;
           b.wall = hit.wall;
           b.life = 240;

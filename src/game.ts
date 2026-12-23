@@ -3,7 +3,7 @@ import { Assist } from './actors/assist';
 import { Follow } from './actors/camera';
 import { type Ctx, freshStats, type Stats } from './actors/context';
 import { Minotaur } from './actors/minotaur';
-import { KINDS, Monster } from './actors/monster';
+import { KINDS, mighty, Monster } from './actors/monster';
 import { type Carry, freshCarry, Player } from './actors/player';
 import { LEVEL, Recentre } from './actors/recentre';
 import type { Assets } from './core/assets';
@@ -11,21 +11,25 @@ import type { Voice, Sound } from './core/audio';
 import type { Input } from './core/input';
 import { Rng } from './core/rng';
 import { type Difficulty, difficulty, temper } from './maze/difficulty';
+import { count, type Deed, DEEDS, type DeedId, freshDeeds, WARMTH } from './maze/deeds';
 import { FLOORS, type FloorSpec } from './maze/floors';
+import { type BowId, bow, type CloakId, CLOAKS, ODDS, pickBow, pickFood, pickNew } from './maze/loot';
 import { DIRS, Maze } from './maze/maze';
 import { describeJunction, facingFromYaw } from './maze/narrator';
 import { type FloorPlan, populate } from './maze/populate';
 import { type RelicId, relicOrder } from './maze/relics';
 import { outward, type RingPair, type RingSpot } from './maze/rings';
+import { Scent } from './maze/scent';
 import type { Post } from './render/post';
 import type { Hud } from './ui/hud';
 import type { MapInfo } from './ui/map';
 import { Blobs } from './world/blobs';
+import { Fires } from './world/fires';
 import { Fx } from './world/fx';
 import { Items } from './world/items';
 import { Level } from './world/level';
 import { shared } from './world/light';
-import { Paint, PAINTS, STENCILS } from './world/paint';
+import { Paint, PAINTS, RED, STENCILS } from './world/paint';
 import { Prints } from './world/prints';
 import { RING_COLORS, Rings } from './world/rings';
 import { Secrets } from './world/secrets';
@@ -66,6 +70,14 @@ export class Game {
   onMap: ((info: MapInfo | null) => void) | null = null;
   onCameraLock: ((on: boolean) => void) | null = null;
   onRelic: ((id: RelicId) => void) | null = null;
+  onBow: ((id: BowId) => void) | null = null;
+  onCloak: ((id: CloakId) => void) | null = null;
+  /** Cloaks you own, on any run, and the one you have on. */
+  readonly cloaks = new Set<CloakId>(['moss']);
+  worn: CloakId = 'moss';
+  deeds: Deed[] = [];
+  /** Lines that are only ever said once a session. */
+  private readonly said = new Set<string>();
 
   plan!: FloorPlan;
   private visited = new Set<number>();
@@ -135,17 +147,31 @@ export class Game {
     const traps = new Traps(plan);
     const secrets = new Secrets(plan, maze, theme.fogDensity);
     const prints = new Prints(theme.fogDensity);
-    paint.onMark = (hit, color) => {
+    const fires = new Fires(plan);
+    const scent = new Scent();
+    this.deeds = freshDeeds(plan.deeds, plan.champion?.name ?? '');
+    paint.onMark = (hit, color, amount) => {
+      const { hex } = PAINTS[color];
       const room = hit.wall >= 0 ? secrets.at(hit.wall) : null;
-      if (room) secrets.reveal(room, PAINTS[color].hex);
+      if (room) secrets.reveal(room, hex);
+      const [x, z] = [hit.x + hit.nx * 0.5, hit.z + hit.nz * 0.5];
+      const at = this.ctx!.stats.time;
+      scent.add({ cell: maze.cellAt(x, z), x, z, at, hex });
+      if (color === RED && Math.abs(hit.nx) + Math.abs(hit.nz) > 0.5) scent.splash({ x: hit.x, z: hit.z, nx: hit.nx, nz: hit.nz, wall: hit.wall, amount, at });
     };
 
     const ctx: Ctx = (this.ctx = {
-      assets: this.assets, sound: this.sound, fx: this.fx, spec, hard: this.hard, maze, level, paint, player, monsters: [], shots, items, traps, secrets, prints,
+      assets: this.assets, sound: this.sound, fx: this.fx, spec, hard: this.hard, maze, level, paint, player, monsters: [], shots, items, traps, secrets, prints, fires, scent,
       nav: new Int16Array(maze.size).fill(-1), stats: freshStats(),
       voice: (x, z): Voice => ({ x, z, muffled: maze.clear(x, z, player.pos.x, player.pos.z) ? 0 : 1 }),
       noise: (cell, reach) => this.noise(cell, reach),
       say: (t, s) => this.say(t, s),
+      once: (key, text, s) => {
+        if (this.said.has(key)) return;
+        this.said.add(key);
+        this.say(text, s);
+        this.quiet = s ?? 5;
+      },
       toast: (t) => this.hud.toast(t),
       smash: (w) => this.smash(w),
       after: (s, run) => this.later.push({ at: ctx.stats.time + s, run }),
@@ -153,22 +179,38 @@ export class Game {
       onKey: () => this.onKey(),
       nextRelic: () => this.relics.shift() ?? null,
       onRelic: (id) => this.onRelic?.(id),
+      onBow: (id) => this.onBow?.(id),
+      onCloak: (id) => {
+        this.cloaks.add(id);
+        this.dress(id);
+        this.onCloak?.(id);
+      },
+      onFire: () => this.progress('fires', player.pos.x, player.pos.z),
       key: (code) => this.input.label(code),
       onHit: (head, dead) => {
         this.hud.hit(head, dead);
+        if (head && dead) this.progress('heads', player.pos.x, player.pos.z);
       },
     });
-    player.ctx = shots.ctx = items.ctx = rings.ctx = traps.ctx = secrets.ctx = ctx;
+    player.ctx = shots.ctx = items.ctx = rings.ctx = traps.ctx = secrets.ctx = fires.ctx = ctx;
+    player.dress(this.worn);
     player.pos.set(maze.centreX(plan.start) + Math.sin(plan.startYaw) * 1.4, 0, maze.centreZ(plan.start) + Math.cos(plan.startYaw) * 1.4);
     player.yaw = this.follow.yaw = plan.startYaw;
     this.follow.pitch = LEVEL;
     this.recentre.reset();
     this.assist.reset();
     this.stood = 0;
-    for (const p of plan.monsters) {
-      ctx.monsters.push(p.kind === 'minotaur' ? new Minotaur(ctx, p.x, p.z, p.yaw) : new Monster(ctx, p.kind, KINDS[p.kind], p.x, p.z, p.yaw, p.asleep));
-    }
-    this.scene.add(level.group, paint.mesh, player.root, player.torchLight, shots.group, items.group, rings.group, traps.group, secrets.group, prints.mesh, ...ctx.monsters.map((m) => m.root));
+    plan.monsters.forEach((p, i) => {
+      const lord = plan.champion?.index === i ? plan.champion.name : null;
+      if (p.kind === 'minotaur') {
+        ctx.monsters.push(new Minotaur(ctx, p.x, p.z, p.yaw));
+        return;
+      }
+      const m = new Monster(ctx, p.kind, lord ? mighty(KINDS[p.kind]) : KINDS[p.kind], p.x, p.z, p.yaw, p.asleep && !lord);
+      if (lord) m.enthrone(lord);
+      ctx.monsters.push(m);
+    });
+    this.scene.add(level.group, paint.mesh, player.root, player.torchLight, shots.group, items.group, rings.group, traps.group, secrets.group, fires.group, prints.mesh, ...ctx.monsters.map((m) => m.root));
     this.scene.fog = new THREE.FogExp2(theme.fog, theme.fogDensity);
     this.scene.background = new THREE.Color(theme.fog);
     this.renderer.toneMappingExposure = theme.exposure;
@@ -189,6 +231,7 @@ export class Game {
     this.taught = floor === 0 ? 0 : 99;
     this.hud.reset();
     this.hud.goal(spec.goal);
+    this.hud.deeds(this.deeds);
     this.follow.update(1, player.pos, maze, false, 0, 0, 0);
     this.resize();
     await this.renderer.compileAsync(this.scene, this.camera);
@@ -207,6 +250,7 @@ export class Game {
     c.traps.dispose();
     c.secrets.dispose();
     c.prints.dispose();
+    c.fires.dispose();
     this.rings?.dispose();
     this.rings = null;
     this.fx.clear();
@@ -215,11 +259,11 @@ export class Game {
   }
 
   mapInfo(withMe: boolean): MapInfo {
-    const { maze, paint, level, items, player, secrets } = this.ctx!;
+    const { maze, paint, level, items, player, secrets, fires } = this.ctx!;
     return {
       maze, marks: paint.marks, visited: this.visited, route: withMe ? [] : this.route, exit: this.plan.exit, start: this.plan.start,
       gate: level.gate, keys: items.items.filter((i) => i.kind === 'key'), chests: items.chests.filter((c) => !c.opened),
-      spikes: this.plan.spikes, blades: this.plan.blades,
+      spikes: this.plan.spikes, blades: this.plan.blades, fires: fires.list,
       hollow: new Map(secrets.rooms.filter((r) => r.known && !r.open).map((r) => [r.wall, r.color.value.getHex()])),
       rings: this.plan.rings.map((r, i) => ({ ...r, color: RING_COLORS[i].hex })),
       me: withMe ? { x: player.pos.x, z: player.pos.z, yaw: this.follow.yaw } : undefined, title: this.spec.name,
@@ -234,7 +278,8 @@ export class Game {
     const { monsters, maze } = this.ctx!;
     let field: Int16Array | null = null;
     for (const m of monsters) {
-      if (!m.alive || m.hunting) continue;
+      // One with its nose in the paint doesn't hear you walk up.
+      if (!m.alive || m.hunting || (m.nosing && reach <= 1)) continue;
       if (Math.abs(maze.cx(m.cell) - maze.cx(cell)) + Math.abs(maze.cy(m.cell) - maze.cy(cell)) > reach) continue;
       field ??= maze.distances(cell);
       const d = field[m.cell];
@@ -243,7 +288,7 @@ export class Game {
   }
 
   private smash(wall: number): void {
-    const { level, paint, shots, maze, player, nav, items, secrets, stats, sound, fx } = this.ctx!;
+    const { level, paint, shots, scent, maze, player, nav, items, secrets, stats, sound, fx } = this.ctx!;
     if (!level.smashWall(wall)) return;
     const at = maze.wallPos(wall);
     const direct = secrets.at(wall) !== null;
@@ -263,6 +308,7 @@ export class Game {
       items.put('bolts', at.x, at.z, 3, true);
     }
     paint.forgetWall(wall);
+    scent.forgetWall(wall);
     shots.forgetWall(wall);
     maze.distances(player.cell, nav);
     this.aimGoal();
@@ -279,10 +325,61 @@ export class Game {
       this.say('It falls slowly, like a wall. The key is yours.', 5);
       return;
     }
+    if (m.killer === 'maze') this.progress('traps', player.pos.x, player.pos.z);
+    const { x, z } = m.pos;
+    if (m.title) {
+      items.put('bow', x, z, 1, true, pickBow(player.bow.id, Math.random()));
+      this.dropCloak(x, z);
+      this.progress('champion', x, z);
+      return;
+    }
+    if (m.kind !== 'minion' && Math.random() < ODDS.bow) items.put('bow', x, z, 1, true, pickBow(player.bow.id, Math.random()));
+    if (Math.random() < ODDS.cloak) this.dropCloak(x, z);
     // Mercy: the emptier your quiver, the more often they turn out to be carrying some.
     const odds = (player.bolts <= 2 ? 0.8 : player.bolts < 7 ? 0.5 : 0.22) * this.hard.mercy;
     if (Math.random() < odds) items.put('bolts', m.pos.x, m.pos.z, m.kind === 'warrior' ? 3 : 2, true);
     else if (player.medkits === 0 && player.hp < 40 && Math.random() < 0.4 * this.hard.mercy) items.put('medkit', m.pos.x, m.pos.z, 1, true);
+    else if (Math.random() < ODDS.food) items.put('food', x, z, 1, true, pickFood(player.hp / player.maxHp, Math.random()));
+  }
+
+  dress(id: CloakId): void {
+    this.worn = id;
+    this.ctx?.player.dress(id);
+  }
+  /** A colour you don't have yet, if there is one left. */
+  private dropCloak(x: number, z: number): void {
+    const { items } = this.ctx!;
+    const lying = items.items.filter((i) => i.kind === 'cloak').map((i) => i.id);
+    const c = pickNew(CLOAKS, (k) => this.cloaks.has(k.id) || lying.includes(k.id), Math.random());
+    if (c) items.put('cloak', x, z, 1, true, c.id);
+  }
+
+  /** One step closer to a deed, if this floor asked for it. */
+  private progress(id: DeedId, x: number, z: number): void {
+    const { stats, items, player, sound, fx, after } = this.ctx!;
+    const d = this.deeds.find((o) => o.id === id && !o.done);
+    if (!d) return;
+    const done = count(this.deeds, id);
+    this.hud.deeds(this.deeds);
+    if (!done) {
+      this.hud.toast(`${d.text}: ${d.have} of ${d.need}`);
+      return;
+    }
+    stats.deeds++;
+    this.say(DEEDS[id].done.replace('{name}', this.plan.champion?.name ?? ''), 6);
+    this.quiet = 6;
+    sound.play('secret', { gain: 0.9 });
+    if (id === 'fires') {
+      player.vigor += WARMTH;
+      player.hp = player.maxHp;
+      fx.emit(player.pos.x, 0.9, player.pos.z, 60, { kind: 'glow', color: 0xffa040, size: [0.06, 0.16], life: [0.6, 1.6], speed: 2, gravity: -1.6, drag: 1, spread: 0.6, power: 1.8 });
+      this.hud.toast(`+${WARMTH} health for good`);
+    } else if (id !== 'champion') {
+      after(0.8, () => {
+        const relic = this.relics.shift();
+        items.put(relic ? 'relic' : 'medkit', x, z, 1, true, relic);
+      });
+    }
   }
 
   private onKey(): void {
@@ -361,6 +458,7 @@ export class Game {
     c.shots.update(dt);
     c.items.update(dt);
     c.secrets.update(dt);
+    c.fires.update(dt);
     c.prints.mesh.visible = player.relics.has('lantern');
     this.pull(dt, hunters > 0);
     level.update(dt, player.pos);
@@ -386,7 +484,8 @@ export class Game {
     const bull = monsters.find((m): m is Minotaur => m instanceof Minotaur);
     this.foe = this.follow.aim(maze, monsters, player.pos, 22, this.spec.roofed).monster !== null;
     const wind = level.gate.opening ? Math.atan2(level.gate.x - player.pos.x, level.gate.z - player.pos.z) : null;
-    this.hud.update(dt, player, this.follow.yaw, this.foe, this.keysNeeded, bull?.aware && bull.alive ? { hp: bull.hp, max: bull.maxHp } : null, wind);
+    const lord = bull?.aware && bull.alive ? bull : monsters.find((m) => m.title && m.alive && m.hunting);
+    this.hud.update(dt, player, this.follow.yaw, this.foe, this.keysNeeded, lord ? { name: lord.title ?? 'The Minotaur', hp: lord.hp, max: lord.maxHp } : null, wind);
 
     if (!this.outcome) {
       if (!player.alive) {
@@ -571,10 +670,13 @@ export class Game {
   }
 
   private prompts(): void {
-    const { items, player, level, secrets, key } = this.ctx!;
+    const { items, player, level, secrets, fires, key } = this.ctx!;
     const kbd = (code: string): string => `<kbd>${key(code)}</kbd>`;
     const chest = player.alive ? items.nearChest(player.pos.x, player.pos.z) : null;
     let text = chest ? `${kbd('KeyF')} Open the chest` : '';
+    const find = !text && player.alive ? items.nearBow(player.pos.x, player.pos.z) : null;
+    if (find) text = `${kbd('KeyF')} Take the ${bow(find.id).name}<small>${bow(find.id).does}</small>`;
+    if (!text && player.alive && fires.near(player.pos.x, player.pos.z)) text = `${kbd('KeyF')} Light the old fire`;
     if (!text && player.alive && secrets.facing(player.pos.x, player.pos.z, this.follow.yaw)) text = `${kbd('KeyF')} Break through`;
     if (!text && player.alive && player.hp <= 40 && player.medkits > 0) text = `${kbd('KeyH')} Use a medkit`;
     if (!text && !level.gate.opening && Math.hypot(player.pos.x - level.gate.x, player.pos.z - level.gate.z) < 2.4) {

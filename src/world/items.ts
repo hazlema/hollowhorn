@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { Ctx } from '../actors/context';
 import type { Assets } from '../core/assets';
+import { bow, type BowId, cloak, type CloakId, food, type FoodId, type LootId } from '../maze/loot';
 import type { FloorPlan, ItemKind } from '../maze/populate';
+import { dye } from './dye';
 import { bundle, relicCell, type RelicId } from '../maze/relics';
 import { litBy, shared } from './light';
 import type { Prop } from './level';
@@ -23,7 +25,8 @@ interface Item {
   vx: number;
   vz: number;
   told: boolean;
-  relic?: RelicId;
+  /** Which relic, food, weapon or cloak. */
+  id?: LootId;
 }
 interface Chest {
   x: number;
@@ -39,7 +42,7 @@ interface Chest {
   halo: THREE.Mesh;
 }
 
-const HALO: Record<ItemKind | 'chest', number> = { bolts: 0xffb14a, medkit: 0xff5a5a, map: 0x7fc4ff, key: 0xffe08a, relic: 0xfff0cc, chest: 0xffc45e };
+const HALO: Record<ItemKind | 'chest', number> = { bolts: 0xffb14a, medkit: 0xff5a5a, map: 0x7fc4ff, key: 0xffe08a, relic: 0xfff0cc, food: 0xffd9a0, bow: 0xffa04a, cloak: 0xd8c8ff, chest: 0xffc45e };
 
 const haloGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const beamGeo = new THREE.CylinderGeometry(0.22, 0.34, 1, 16, 1, true).translate(0, 0.5, 0);
@@ -89,7 +92,7 @@ export class Items {
       gold: mat(0xe0a63c, { metalness: 0.5, roughness: 0.4, emissive: 0x4a2c04 }),
     };
     // Unseen, so that the first relic to leave a chest doesn't make the game stop and think.
-    const warm = this.picture('boots');
+    const warm = this.picture('relic', 'boots');
     warm.visible = false;
     this.group.add(warm);
     for (const p of plan.items) this.put(p.kind, p.x, p.z, p.kind === 'bolts' ? BOLTS_PER_BUNDLE : 1);
@@ -112,28 +115,45 @@ export class Items {
     }
   }
 
-  private halo(k: ItemKind | 'chest'): THREE.ShaderMaterial {
-    let m = this.mats.get(k);
-    if (!m) this.mats.set(k, (m = haloMat(HALO[k])));
+  private halo(k: ItemKind | 'chest', hex = HALO[k]): THREE.ShaderMaterial {
+    const name = `${k}${hex}`;
+    let m = this.mats.get(name);
+    if (!m) this.mats.set(name, (m = haloMat(hex)));
     return m;
   }
 
-  /** Relics float as their picture, which always faces you. */
-  private picture(id: RelicId): THREE.Object3D {
-    const map = this.assets.tex2('relics').clone();
-    const { c, r } = relicCell(id);
-    map.repeat.set(1 / 3, 1 / 3);
-    map.offset.set(c / 3, (2 - r) / 3);
+  /** Relics and other finds float as their picture, which always faces you. */
+  private picture(kind: ItemKind, id: LootId): THREE.Object3D {
+    let map: THREE.Texture;
+    if (kind === 'cloak') {
+      const img = this.assets.tex2('goods').image as HTMLImageElement;
+      const n = img.width / 3;
+      map = new THREE.CanvasTexture(dye(img, n, n * 2, n, n, cloak(id).hex).all);
+      map.colorSpace = THREE.SRGBColorSpace;
+    } else {
+      map = this.assets.tex2(kind === 'relic' ? 'relics' : 'goods').clone();
+      const i = kind === 'food' ? food(id as FoodId).icon : bow(id).icon;
+      const { c, r } = kind === 'relic' ? relicCell(id as RelicId) : { c: i % 3, r: Math.floor(i / 3) };
+      map.repeat.set(1 / 3, 1 / 3);
+      map.offset.set(c / 3, (2 - r) / 3);
+    }
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false }));
-    s.scale.setScalar(1.05);
+    s.scale.setScalar(kind === 'food' ? 0.8 : 1.05);
     s.position.y = 0.25;
     s.renderOrder = 6;
     return s;
   }
 
-  private model(kind: ItemKind, n: number, id?: RelicId): THREE.Object3D {
+  private model(kind: ItemKind, n: number, id?: LootId): THREE.Object3D {
     const g = new THREE.Group();
-    if (id) return g.add(this.picture(id));
+    if (id === 'crossbow') {
+      // The one you came down with has no picture. It is the real thing.
+      const src = this.assets.character('rogue').scene.getObjectByName('1H_Crossbow') as THREE.Mesh;
+      const m = new THREE.Mesh(src.geometry, src.material);
+      m.rotation.set(-0.5, 0, 0);
+      return g.add(m);
+    }
+    if (id) return g.add(this.picture(kind, id));
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);
@@ -191,12 +211,13 @@ export class Items {
     return g;
   }
 
-  put(kind: ItemKind, x: number, z: number, n: number, pop = false, id?: RelicId): Item {
+  put(kind: ItemKind, x: number, z: number, n: number, pop = false, id?: LootId): Item {
     const root = new THREE.Group();
     root.position.set(x, 0, z);
     const spin = this.model(kind, n, id);
-    const halo = new THREE.Mesh(haloGeo, this.halo(kind));
-    halo.scale.setScalar(kind === 'key' || kind === 'relic' ? 2.6 : 1.7);
+    const tint = kind === 'food' ? food(id as FoodId).hex : kind === 'cloak' ? cloak(id).hex : HALO[kind];
+    const halo = new THREE.Mesh(haloGeo, this.halo(kind, tint));
+    halo.scale.setScalar(kind === 'key' || kind === 'relic' || kind === 'bow' || kind === 'cloak' ? 2.6 : 1.7);
     halo.position.y = 0.03;
     root.add(spin, halo);
     if (kind === 'key') {
@@ -210,7 +231,7 @@ export class Items {
     const a = Math.random() * Math.PI * 2;
     const it: Item = {
       kind, n, root, spin, halo, x, z, age: pop ? 0 : 9, y: pop ? 0.6 : 0, vy: pop ? 4.2 : 0,
-      vx: pop ? Math.cos(a) * 1.6 : 0, vz: pop ? Math.sin(a) * 1.6 : 0, told: false, relic: id,
+      vx: pop ? Math.cos(a) * 1.6 : 0, vz: pop ? Math.sin(a) * 1.6 : 0, told: false, id,
     };
     this.items.push(it);
     return it;
@@ -222,6 +243,27 @@ export class Items {
     for (const c of this.chests) if (!c.opened) into.add(c.cell);
   }
 
+  /** A weapon at your feet. */
+  nearBow(x: number, z: number): Item | null {
+    return this.items.find((i) => i.kind === 'bow' && i.n > 0 && i.age > 0.55 && Math.hypot(i.x - x, i.z - z) < 1.7) ?? null;
+  }
+  /** Take it, and leave yours in its place. */
+  swap(it: Item): void {
+    const { player, sound, fx } = this.ctx;
+    const old = player.bow.id;
+    player.arm(it.id as BowId);
+    this.remove(it);
+    this.items = this.items.filter((i) => i !== it);
+    this.put('bow', it.x, it.z, 1, false, old).age = 0;
+    sound.play('pickup', { gain: 0.9, rate: 0.7 });
+    fx.emit(it.x, 0.8, it.z, 20, { kind: 'glow', color: HALO.bow, size: [0.05, 0.14], life: [0.3, 0.8], speed: 2, gravity: -1.5, spread: 0.3, power: 1.6 });
+    this.ctx.onBow(it.id as BowId);
+  }
+  private remove(it: Item): void {
+    it.n = 0;
+    it.root.removeFromParent();
+    it.root.traverse((o) => this.free(o));
+  }
   nearChest(x: number, z: number): Chest | null {
     let best: Chest | null = null;
     let d = 2.1;
@@ -292,26 +334,26 @@ export class Items {
       }
       it.spin.position.y = 0.62 + it.y + Math.sin(it.age * 2.1) * 0.06;
       it.spin.rotation.y += dt * 1.5;
-      if (it.age < 0.55 || !player.alive) continue;
+      // A weapon waits to be chosen.
+      if (it.age < 0.55 || !player.alive || it.kind === 'bow') continue;
       const d = Math.hypot(player.pos.x - it.x, player.pos.z - it.z);
       if (d > 1.25) {
         if (d > 3) it.told = false;
         continue;
       }
       if (!this.take(it)) continue;
-      it.n = 0;
-      it.root.removeFromParent();
-      it.root.traverse((o) => this.free(o));
-      const c = HALO[it.kind];
+      this.remove(it);
+      const c = it.kind === 'food' ? food(it.id as FoodId).hex : it.kind === 'cloak' ? cloak(it.id).hex : HALO[it.kind];
       fx.emit(it.x, 0.8, it.z, 16, { kind: 'glow', color: c, size: [0.05, 0.14], life: [0.3, 0.8], speed: 2, gravity: -1.5, spread: 0.3, power: 1.6 });
       if (it.kind === 'key') {
         sound.play('key', { gain: 1.1 });
         fx.flash(it.x, 1.7, it.z, c, 22, 1.2);
-      } else if (it.kind === 'relic') {
+      } else if (it.kind === 'relic' || it.kind === 'cloak') {
         sound.play('relic', { gain: 1 });
         fx.flash(it.x, 1.7, it.z, 0xffe2a8, 26, 1.6);
         fx.emit(it.x, 1, it.z, 50, { kind: 'glow', color: 0xffe2a8, size: [0.05, 0.14], life: [0.6, 1.8], speed: 2.4, gravity: -1.2, drag: 1, spread: 0.4, power: 1.8 });
-      } else sound.play('pickup', { gain: 0.7, rate: it.kind === 'medkit' ? 0.9 : 1.1 });
+      } else if (it.kind === 'food') sound.play('heal', { gain: 0.6, rate: 1.35 });
+      else sound.play('pickup', { gain: 0.7, rate: it.kind === 'medkit' ? 0.9 : 1.1 });
     }
     this.items = this.items.filter((i) => i.n > 0);
   }
@@ -353,9 +395,20 @@ export class Items {
         toast(`+1 map scroll (${this.ctx.key('KeyM')} to read)`);
         return true;
       case 'relic':
-        player.own(it.relic!);
-        this.ctx.onRelic(it.relic!);
+        player.own(it.id as RelicId);
+        this.ctx.onRelic(it.id as RelicId);
         return true;
+      case 'food': {
+        const f = food(it.id as FoodId);
+        player.eat(f.id);
+        toast(`${f.name}: ${f.short}`);
+        return true;
+      }
+      case 'cloak':
+        this.ctx.onCloak(it.id as CloakId);
+        return true;
+      case 'bow':
+        return false;
       case 'key':
         player.keys++;
         this.ctx.onKey();

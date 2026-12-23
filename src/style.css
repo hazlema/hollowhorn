@@ -28,6 +28,16 @@ kbd { font: 15px/1 var(--digits); padding: 3px 7px 4px; border: 1px solid #e4d8b
 #boss b { background: linear-gradient(#e8472a, #8c1712); }
 #boss i { background: #ffd9a0; transition: transform 0.9s 0.25s; }
 
+#deeds { position: absolute; left: 30px; top: 22px; display: grid; gap: 8px; max-width: 24vw; font-size: 19px; line-height: 1.2; color: #f3e9d2; }
+#deeds span { font-family: var(--digits); color: #ffdca6; white-space: nowrap; }
+#deeds small { display: block; font-size: 17px; font-style: italic; color: #cbbfa5; }
+#deeds .done { color: var(--ash); text-decoration: line-through; }
+#buffs { display: flex; gap: 8px; }
+#buffs div { width: 46px; }
+#buffs .relic { width: 46px; height: 46px; }
+#buffs b { display: block; height: 4px; background: var(--c); transform-origin: left; }
+#bow .relic { width: 84px; height: 84px; margin-bottom: 4px; }
+
 #cross { position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px; }
 #cross svg { width: 100%; height: 100%; overflow: visible; }
 #cross circle, #cross path { fill: none; stroke: var(--bone); stroke-width: 1.6; }
@@ -48,6 +58,7 @@ kbd { font: 15px/1 var(--digits); padding: 3px 7px 4px; border: 1px solid #e4d8b
 
 #prompt { position: absolute; left: 50%; top: calc(50% + 70px); transform: translateX(-50%); font-size: 20px; opacity: 0; transition: opacity 0.12s; white-space: nowrap; }
 #prompt.on { opacity: 1; }
+#prompt small { display: block; margin-top: 7px; text-align: center; font-style: italic; font-size: 18px; color: #f3e9d2; }
 #voice { position: absolute; left: 50%; bottom: 150px; width: min(760px, 78vw); transform: translateX(-50%); text-align: center; text-wrap: balance; font-style: italic; font-size: clamp(20px, 2.5vh, 27px); line-height: 1.32; color: #f3e9d2; opacity: 0; transition: opacity 0.5s; }
 #voice.on { opacity: 1; }
 #found { position: absolute; left: 50%; top: 15vh; transform: translate(-50%, -14px); display: flex; align-items: center; gap: 18px; width: max-content; max-width: min(620px, 80vw); opacity: 0; transition: opacity 0.5s, transform 0.5s; }
@@ -148,6 +159,7 @@ button:hover::before, button:focus-visible::before, .pad button:focus::before { 
 .kept span { display: block; font-size: 18px; line-height: 1.25; color: #cbbfa5; }
 .sheet h2 { font-size: 64px; margin-bottom: 22px; }
 .sheet > p { margin: 22px 0; color: #cbbfa5; max-width: 60ch; }
+.tips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 34px; margin: 24px 0; font-size: 18px; line-height: 1.38; color: #cbbfa5; }
 .moves { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 50px; }
 .moves dl { display: grid; grid-template-columns: max-content 1fr; gap: 9px 18px; align-content: start; }
 .moves dt { display: flex; gap: 4px; align-items: center; color: var(--ash); }
@@ -155,6 +167,13 @@ button:hover::before, button:focus-visible::before, .pad button:focus::before { 
 .sliders label { display: grid; grid-template-columns: 130px 1fr; align-items: center; color: var(--ash); }
 .sliders .tick { grid-template-columns: 130px auto 1fr; gap: 0 10px; cursor: pointer; }
 .sliders .tick span { font-style: italic; }
+#wardrobe { display: grid; grid-template-columns: 130px 1fr; align-items: center; color: var(--ash); }
+#wardrobe div { display: flex; flex-wrap: wrap; gap: 8px; }
+#wardrobe em { grid-column: 2; font-size: 18px; }
+#wardrobe button { width: 26px; height: 32px; padding: 0; background: linear-gradient(105deg, #0000, #0006 40%, #fff3 60%, #0003), var(--c); clip-path: polygon(28% 0, 72% 0, 100% 100%, 0 100%); opacity: 0.6; }
+#wardrobe button::before { content: none; }
+#wardrobe button:hover, #wardrobe button:focus-visible, .pad #wardrobe button:focus { opacity: 1; transform: scale(1.2); }
+#wardrobe button.on { opacity: 1; transform: translateY(-4px) scale(1.15); }
 input[type='checkbox'] { appearance: none; width: 17px; height: 17px; margin: 0; border: 1px solid var(--ash); cursor: pointer; }
 input[type='checkbox']:checked { background: var(--paint); border-color: var(--paint); box-shadow: inset 0 0 0 3px #0a0705; }
 input[type='range'] { accent-color: var(--paint); width: 100%; }
@@ -193,7 +212,7 @@ body:not(.pad) .for-pad, .pad .for-keys { display: none !important; }
 @media (max-width: 1080px) {
   .paints { bottom: 96px; }
   #voice { bottom: 210px; }
-  .moves { grid-template-columns: 1fr; }
+  .moves, .tips { grid-template-columns: 1fr; gap: 14px; }
   #pause { grid-auto-flow: row; }
   .kept { width: min(420px, 88vw); }
 }

@@ -14,6 +14,24 @@ describe('maze', () => {
     }
   });
 
+  it('lets nothing be shoved through a wall', () => {
+    for (const seed of seeds) {
+      const m = Maze.generate(8, 6, new Rng(seed), { braid: 0.5 });
+      const rng = new Rng(seed);
+      for (let i = 0; i < 60; i++) {
+        const c = Math.floor(rng.next() * m.size);
+        const p = { x: m.centreX(c), z: m.centreZ(c) };
+        const a = rng.next() * Math.PI * 2;
+        const was = { ...p };
+        m.slide(p, Math.sin(a) * 4.5, Math.cos(a) * 4.5, 0.42);
+        const to = m.cellAt(p.x, p.z);
+        // Either still in the same room, or in one you can walk to in a few steps.
+        expect(p.x > 0 && p.z > 0 && p.x < m.w * CELL && p.z < m.h * CELL).toBe(true);
+        expect(m.distances(m.cellAt(was.x, was.z))[to]).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
   it('agrees on a wall from both sides', () => {
     const m = Maze.generate(8, 6, new Rng(3), { braid: 0.5 });
     for (let c = 0; c < m.size; c++) for (const d of DIRS) {

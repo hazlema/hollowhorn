@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { CharacterName, PropName } from '../core/assets';
 import type { MonsterKind } from '../maze/floors';
 import { BURN, stealth } from '../maze/relics';
+import type { Whiff } from '../maze/scent';
 import type { Ctx } from './context';
+import { litBy } from '../world/light';
 import { Rig } from './rig';
 
 export interface Kind {
@@ -48,6 +50,30 @@ export const KINDS: Record<Exclude<MonsterKind, 'minotaur'>, Kind> = {
   },
 };
 
+/** The same creature, but bigger, tougher and harder on you. */
+export const mighty = (k: Kind): Kind => ({ ...k, hp: k.hp * 2.4, scale: k.scale * 1.22, height: k.height * 1.2, headAt: k.headAt * 1.2, radius: k.radius * 1.1, damage: k.damage * 1.25, range: k.range * 1.1 });
+
+let crown: { geo: THREE.BufferGeometry; mat: THREE.Material } | null = null;
+/** A ring of eight points, shared by everyone who ever wears one. */
+function crownParts(): { geo: THREE.BufferGeometry; mat: THREE.Material } {
+  if (crown) return crown;
+  const N = 16;
+  const at: number[] = [];
+  const index: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const top = i % 2 ? 0.3 : 0.13;
+    at.push(Math.sin(a) * 0.4, 0, Math.cos(a) * 0.4, Math.sin(a) * 0.47, top, Math.cos(a) * 0.47);
+    if (i < N) index.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  const mat = litBy(new THREE.MeshStandardMaterial({ color: 0xe0a63c, metalness: 0.5, roughness: 0.35, emissive: 0x6a4206, side: THREE.DoubleSide }), 'thing');
+  return (crown = { geo, mat });
+}
+
 type State = 'sleep' | 'wake' | 'roam' | 'chase' | 'attack' | 'stun' | 'dead';
 
 export const turn = (from: number, to: number, step: number): number => {
@@ -77,6 +103,15 @@ export class Monster {
   private lost = 0;
   private strafe = 0;
   gone = false;
+  /** One with a name wears a crown, and takes some killing. */
+  title: string | null = null;
+  /** Bent over your paint, with its back to the world. */
+  nosing = false;
+  /** What finished it. */
+  killer: 'you' | 'maze' = 'you';
+  /** When it last looked at the paint in each cell. */
+  private readonly sniffed = new Map<number, number>();
+  private smell: Whiff | null = null;
 
   constructor(protected readonly ctx: Ctx, readonly kind: MonsterKind, readonly spec: Kind, x: number, z: number, yaw: number, asleep: boolean) {
     this.rig = new Rig(ctx.assets.character(spec.model), ctx.assets.shared);
@@ -100,6 +135,17 @@ export class Monster {
     this.rig.update(Math.random());
   }
 
+  /** Give it a name, and something to show for it. */
+  enthrone(name: string): void {
+    this.title = name;
+    const { geo, mat } = crownParts();
+    const c = new THREE.Mesh(geo, mat);
+    c.position.y = 0.86;
+    c.rotation.x = -0.08;
+    this.rig.bone('head').add(c);
+    for (const m of this.rig.materials()) if (m.map) m.color.setHex(0xd0a45c);
+  }
+
   private arm(slot: string, prop: PropName): void {
     const m = this.ctx.assets.mesh(prop);
     m.receiveShadow = false;
@@ -121,6 +167,7 @@ export class Monster {
 
   protected set(s: State): void {
     this.state = s;
+    this.nosing = false;
     this.t = 0;
     this.struck = false;
   }
@@ -190,8 +237,9 @@ export class Monster {
         break;
       case 'roam':
         this.roam(dt);
-        if (sees && dist < 17 && (this.faces(this.yaw, player.pos.x, player.pos.z) < 1.25 || dist < 6)) this.alert();
-        else if (player.alive && steps >= 0 && steps <= 1 && dist < 5) this.alert();
+        // Busy with paint, it only notices what it sees, or what all but treads on it.
+        if (sees && dist < 17 && (this.faces(this.yaw, player.pos.x, player.pos.z) < 1.25 || dist < (this.nosing ? 1.2 : 6) * hush)) this.alert();
+        else if (!this.nosing && player.alive && steps >= 0 && steps <= 1 && dist < 5) this.alert();
         break;
       case 'chase':
         this.chase(dt, sees, dist, steps);
@@ -220,6 +268,7 @@ export class Monster {
       this.flash = Math.max(0, this.flash - dt * 5);
       for (const m of this.rig.materials()) if (m.map) m.emissive.setScalar(this.flash * 0.7);
     }
+    if (near && this.title && this.alive && Math.random() < dt * 14) this.ctx.fx.emit(this.pos.x, 0.2 + Math.random() * this.spec.height, this.pos.z, 1, { kind: 'glow', color: 0xffc04a, size: [0.04, 0.09], life: [0.7, 1.5], vel: [0, 0.6, 0], speed: 0.2, spread: 0.6, power: 2 });
     if (near) this.rig.update(dt);
   }
 
@@ -270,11 +319,25 @@ export class Monster {
   }
 
   protected roam(dt: number): void {
-    const { maze, traps } = this.ctx;
+    const { maze, traps, scent, stats } = this.ctx;
     if (this.rest > 0) {
       this.rest -= dt;
       this.rig.both(this.idle);
+      if (this.nosing) this.sniff(dt);
       return;
+    }
+    this.nosing = false;
+    if (this.goal < 0) {
+      this.smell = scent.here(this.cell, stats.time, this.sniffed);
+      if (this.smell) {
+        this.sniffed.set(this.cell, stats.time);
+        this.nosing = true;
+        this.rest = 4.5 + Math.random() * 3;
+        return;
+      }
+      // Fresh paint draws them most of the time. With their nose on it, they no longer mind where they tread.
+      const d = Math.random() < 0.85 ? scent.follow(maze, this.cell, stats.time, this.sniffed) : null;
+      if (d !== null) this.goal = maze.neighbour(this.cell, d);
     }
     if (this.goal < 0) {
       // They have walked here for centuries, and know where not to tread.
@@ -292,6 +355,19 @@ export class Monster {
       this.goal = -1;
       if (Math.random() < 0.3) this.rest = 1.5 + Math.random() * 3;
     }
+  }
+
+  /** Stand over the paint and look at it. */
+  private sniff(dt: number): void {
+    const { fx, player, maze } = this.ctx;
+    const w = this.smell!;
+    const d = Math.hypot(w.x - this.pos.x, w.z - this.pos.z);
+    if (d > 1.1) {
+      this.walkTo(w.x, w.z, this.spec.walk, dt);
+      this.rig.both(this.spec.walkClip, { speed: 1 });
+    } else this.yaw = turn(this.yaw, Math.atan2(w.x - this.pos.x, w.z - this.pos.z), dt * 5);
+    if (Math.random() < dt * 9) fx.emit(this.pos.x, this.spec.height + 0.15, this.pos.z, 1, { kind: 'glow', color: w.hex, size: [0.05, 0.11], life: [0.6, 1.2], vel: [0, 0.5, 0], speed: 0.15, spread: 0.25, power: 2 });
+    if (this.distance() < 17 && maze.clear(this.pos.x, this.pos.z, player.pos.x, player.pos.z)) this.ctx.once('nosing', 'Fresh paint smells of the living. It has come to look, and forgotten its back.', 5.5);
   }
 
   protected chase(dt: number, sees: boolean, dist: number, steps: number): void {
@@ -382,6 +458,7 @@ export class Monster {
     const { sound, fx } = this.ctx;
     const at = this.ctx.voice(this.pos.x, this.pos.z);
     const asleep = this.state === 'sleep' || this.state === 'wake';
+    if (by === 'you' && this.nosing) amount *= 2;
     const front = Math.cos(Math.atan2(-dx, -dz) - this.yaw) > 0.35;
     if (this.kind === 'warrior' && by === 'you' && front && !head && !asleep && this.state !== 'attack') {
       // The shield eats most of it, unless you wait for the swing, aim high or get behind.
@@ -397,6 +474,7 @@ export class Monster {
     fx.bones(this.pos.x, head ? this.spec.height * 0.85 : 1.1, this.pos.z, head ? 12 : 7);
     if (by === 'you') this.ctx.onHit(head, this.hp <= 0);
     if (this.hp <= 0) {
+      this.killer = by;
       this.die();
       return;
     }

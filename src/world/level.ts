@@ -504,6 +504,12 @@ export class Level {
     return true;
   }
 
+  /** A new light, baked in like the torches. */
+  addLamp(x: number, z: number, power: number): void {
+    this.lamps.push({ x, z, power });
+    this.torchMap.bake({ x, z });
+  }
+
   breakProp(p: Prop): void {
     p.alive = false;
     p.mesh.setMatrixAt(p.index, M.makeScale(0, 0, 0));

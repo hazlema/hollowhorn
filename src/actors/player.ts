@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { Input } from '../core/input';
+import { BREAD, BROTH, type Bow, bow, type BowId, type CloakId, FIGS, FOODS, food, type FoodId, HAUNCH } from '../maze/loot';
 import type { Hit } from '../maze/maze';
 import { COIN_HP, knifeBlow, maxBolts, maxHp, type RelicId, reloadTime, stepNoise } from '../maze/relics';
+import { wear } from '../world/dye';
 import { litBy, shared } from '../world/light';
 import { PAINTS, STENCILS } from '../world/paint';
 import type { Follow } from './camera';
@@ -14,6 +16,10 @@ const SPRINT = 6.9;
 const AIM_WALK = 2.3;
 const SPRAY_REACH = 4.6;
 const SCALE = 0.8;
+/** How far you keep from walls. */
+export const GIRTH = 0.42;
+/** Takes the shine off the colours the model comes in. */
+const HERO = 0xa7ab98;
 
 export interface Carry {
   hp: number;
@@ -21,8 +27,11 @@ export interface Carry {
   medkits: number;
   maps: number;
   relics: RelicId[];
+  bow: BowId;
+  /** Health you have earned on top of the usual. */
+  vigor: number;
 }
-export const freshCarry = (d: { bolts: number; medkits: number } = { bolts: 8, medkits: 1 }): Carry => ({ hp: 100, bolts: d.bolts, medkits: d.medkits, maps: 0, relics: [] });
+export const freshCarry = (d: { bolts: number; medkits: number } = { bolts: 8, medkits: 1 }): Carry => ({ hp: 100, bolts: d.bolts, medkits: d.medkits, maps: 0, relics: [], bow: 'crossbow', vigor: 0 });
 
 type Hold = 'bow' | 'flask' | 'knife';
 
@@ -47,6 +56,12 @@ export class Player {
   medkits: number;
   maps: number;
   readonly relics: Set<RelicId>;
+  bow: Bow = bow('crossbow');
+  vigor: number;
+  /** Seconds left of whatever you have eaten. */
+  readonly fed = new Map<FoodId, number>();
+  /** Hood, body and cape are separate, but painted from one picture. */
+  private readonly cloth: { mat: THREE.MeshStandardMaterial; plain: THREE.Texture }[] = [];
   /** The ferryman's coin still shines on this floor. */
   coin: boolean;
   keys = 0;
@@ -96,7 +111,8 @@ export class Player {
   constructor(ctxAssets: Ctx['assets'], carry: Carry, torch: { color: number; power: number }) {
     this.relics = new Set(carry.relics);
     this.coin = this.relics.has('coin');
-    this.hp = Math.min(carry.hp, maxHp(this.relics));
+    this.vigor = carry.vigor;
+    this.hp = Math.min(carry.hp, this.maxHp);
     this.bolts = carry.bolts;
     this.medkits = carry.medkits;
     this.maps = carry.maps;
@@ -104,7 +120,8 @@ export class Player {
     this.rig.root.scale.setScalar(SCALE);
     this.root.add(this.rig.root);
 
-    for (const m of this.rig.materials()) if (m.map) litBy(m, 'hero').color.set(0xa7ab98);
+    for (const m of this.rig.materials()) if (m.map) litBy(m, 'hero').color.set(HERO);
+    for (const mat of this.rig.materials()) if (mat.map) this.cloth.push({ mat, plain: mat.map });
 
     // The torch you carry must not throw your own giant shadow, but the moon may.
     const none = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
@@ -133,6 +150,7 @@ export class Player {
     this.rig.bone('handslotr').add(flask);
     this.held = { bow, flask, knife: blade };
     this.take('bow');
+    this.arm(carry.bow);
     this.setColor(0);
 
     const brand = ctxAssets.mesh('torch');
@@ -157,10 +175,30 @@ export class Player {
   private readonly power: number;
 
   get maxHp(): number {
-    return maxHp(this.relics);
+    return maxHp(this.relics) + this.vigor;
   }
   get maxBolts(): number {
     return maxBolts(this.relics);
+  }
+  /** Seconds to load. */
+  get loading(): number {
+    return reloadTime(this.relics) * this.bow.load * (this.fed.has('haunch') ? HAUNCH : 1);
+  }
+  arm(id: BowId): void {
+    this.bow = bow(id);
+    this.held.bow.scale.setScalar(this.bow.size);
+    this.held.bow.traverse((o) => {
+      if (o instanceof THREE.Mesh) (o.material as THREE.MeshStandardMaterial).color.setHex(HERO).multiply(new THREE.Color(this.bow.tint));
+    });
+    this.reload = 0;
+  }
+  dress(id: CloakId): void {
+    for (const c of this.cloth) wear(c.mat, c.plain, id);
+  }
+  /** It works at once. Seconds helpings start the clock again. */
+  eat(id: FoodId): void {
+    this.fed.set(id, food(id).seconds);
+    if (id === 'figs') this.stamina = 100;
   }
   own(id: RelicId): void {
     this.relics.add(id);
@@ -175,7 +213,7 @@ export class Player {
     return this.roll > 0.08;
   }
   carry(): Carry {
-    return { hp: this.hp, bolts: this.bolts, medkits: this.medkits, maps: this.maps, relics: [...this.relics] };
+    return { hp: this.hp, bolts: this.bolts, medkits: this.medkits, maps: this.maps, relics: [...this.relics], bow: this.bow.id, vigor: this.vigor };
   }
   addBolts(n: number): boolean {
     if (this.bolts >= this.maxBolts) return false;
@@ -201,7 +239,7 @@ export class Player {
   /** Returns whether the blow landed. */
   hurt(amount: number, fromX: number, fromZ: number, knock: number): boolean {
     if (!this.alive || this.safe > 0 || this.dodging) return false;
-    amount *= this.ctx.hard.hurt;
+    amount *= this.ctx.hard.hurt * (this.fed.has('broth') ? BROTH : 1);
     this.hp = Math.max(0, this.hp - amount);
     this.safe = 0.55;
     this.pain = Math.min(1, 0.55 + amount / 60);
@@ -246,6 +284,17 @@ export class Player {
     this.safe = 0.9;
   }
 
+  private digest(dt: number): void {
+    if (this.fed.has('bread')) this.hp = Math.min(this.maxHp, this.hp + BREAD * dt);
+    for (const f of FOODS) {
+      const left = this.fed.get(f.id);
+      if (left === undefined) continue;
+      if (left <= dt) this.fed.delete(f.id);
+      else this.fed.set(f.id, left - dt);
+      if (Math.random() < dt * 5) this.ctx.fx.emit(this.pos.x, 0.3 + Math.random() * 0.9, this.pos.z, 1, { kind: 'glow', color: f.hex, size: [0.04, 0.08], life: [0.5, 1], vel: [0, 0.8, 0], spread: 0.55, power: 1.3 });
+    }
+  }
+
   private hush(): void {
     this.hiss?.stop(0.12);
     this.hiss = null;
@@ -257,16 +306,17 @@ export class Player {
     this.safe = Math.max(0, this.safe - dt);
     this.act = Math.max(0, this.act - dt);
     this.stampWait = Math.max(0, this.stampWait - dt);
+    if (this.alive) this.digest(dt);
     if (this.alive) this.control(dt, input, cam);
     else this.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
 
-    this.pos.x += (this.vel.x + this.knock.x) * dt;
-    this.pos.z += (this.vel.z + this.knock.y) * dt;
+    maze.slide(this.pos, (this.vel.x + this.knock.x) * dt, (this.vel.z + this.knock.y) * dt, GIRTH);
     this.knock.multiplyScalar(Math.max(0, 1 - dt * 7));
     for (const p of level.props) if (p.alive && p.kind !== 'sword') this.around(p.x, p.z, p.radius * 0.85);
     for (const c of this.ctx.items.chests) this.around(c.x, c.z, 0.7);
+    for (const { bump } of this.ctx.fires.list) this.around(bump.x, bump.z, bump.r);
     for (const m of this.ctx.monsters) if (m.alive && m.kind !== 'minotaur' && !this.dodging) this.around(m.pos.x, m.pos.z, m.spec.radius * 0.6);
-    maze.collide(this.pos, 0.42);
+    maze.collide(this.pos, GIRTH);
 
     this.root.rotation.y = this.yaw;
     this.rig.update(dt);
@@ -383,7 +433,7 @@ export class Player {
     // Shoot.
     if (this.reload > 0) {
       this.reload -= dt;
-      this.loaded = 1 - Math.max(0, this.reload) / reloadTime(this.relics);
+      this.loaded = Math.max(0, 1 - Math.max(0, this.reload) / this.loading);
     } else this.loaded = 1;
     const trigger = input.pressed('Mouse0') || (input.held('Mouse0') && this.bolts > 0);
     if (trigger && !busy && !nozzle) {
@@ -401,7 +451,14 @@ export class Player {
       if (chest) {
         items.open(chest);
         this.gesture('Interact', 1.5, 0.6);
-      } else this.stab();
+      } else {
+        const find = input.pressed('KeyF') ? items.nearBow(this.pos.x, this.pos.z) : null;
+        const fire = input.pressed('KeyF') ? this.ctx.fires.near(this.pos.x, this.pos.z) : null;
+        if (find) items.swap(find);
+        else if (fire) this.ctx.fires.light(fire);
+        else this.stab();
+        if (find || fire) this.gesture('Interact', 1.5, 0.6);
+      }
     }
     if (this.knife > 0) {
       this.knife -= dt;
@@ -454,7 +511,7 @@ export class Player {
     const wantSprint = input.held('ShiftLeft', 'ShiftRight') && ml > 0 && fwd >= 0 && !this.aiming && !this.spraying && !busy;
     const sprint = wantSprint && this.stamina > 0 && this.tired <= 0;
     if (sprint) {
-      this.stamina = Math.max(0, this.stamina - dt * 17);
+      if (!this.fed.has('figs')) this.stamina = Math.max(0, this.stamina - dt * 17);
       if (this.stamina === 0) this.tired = 1.4;
     } else {
       this.tired = Math.max(0, this.tired - dt);
@@ -474,7 +531,7 @@ export class Player {
     } else {
       // Backing away is slower than running, so distance has to be earned.
       const retreat = stance && fwd < 0 ? 0.76 : 1;
-      const top = retreat * (this.heal > 0 ? 1.6 : this.knife > 0 ? 2.2 : this.aiming ? AIM_WALK : this.spraying ? 2.9 : sprint ? SPRINT : stance ? RUN * 0.78 : RUN);
+      const top = retreat * (this.fed.has('figs') ? FIGS : 1) * (this.heal > 0 ? 1.6 : this.knife > 0 ? 2.2 : this.aiming ? AIM_WALK : this.spraying ? 2.9 : sprint ? SPRINT : stance ? RUN * 0.78 : RUN);
       const k = Math.min(1, dt * 13);
       this.vel.x += (mx * top * Math.min(1, ml) - this.vel.x) * k;
       this.vel.z += (mz * top * Math.min(1, ml) - this.vel.z) * k;
@@ -534,21 +591,30 @@ export class Player {
 
   private shoot(target: THREE.Vector3, cam: Follow): void {
     const { shots, sound, fx } = this.ctx;
-    this.bolts--;
-    this.reload = reloadTime(this.relics);
+    const free = Math.random() < this.bow.thrift;
+    if (!free) this.bolts--;
+    this.reload = this.loading;
     this.loaded = 0;
     this.yaw = turn(this.yaw, cam.yaw, 1.2);
     // From the shoulder rather than the animated hand, so shots land where the crosshair says.
     const rx = -Math.cos(cam.yaw);
     const rz = Math.sin(cam.yaw);
     A.set(this.pos.x + rx * 0.3 + cam.dir.x * 0.45, this.pos.y + 1.38, this.pos.z + rz * 0.3 + cam.dir.z * 0.45);
-    shots.fire(A, target);
+    const { fan, spread, damage, pierces } = this.bow;
+    const volley = { landed: false, fired: false };
+    for (let i = 0; i < fan; i++) {
+      const a = (i - (fan - 1) / 2) * spread;
+      B.copy(target).sub(A);
+      B.set(B.x * Math.cos(a) + B.z * Math.sin(a), B.y, B.z * Math.cos(a) - B.x * Math.sin(a)).add(A);
+      // Only a bolt you paid for can be pulled out of the wall again.
+      shots.fire(A, B, { damage, pierces, volley, keeps: !free && i === (fan - 1) / 2 });
+    }
     this.gesture('1H_Ranged_Shoot', 1.5, 0.3);
-    sound.play('crossbow', { gain: 0.9 });
+    sound.play('crossbow', { gain: 0.9, rate: this.bow.pitch });
     fx.kick(0.16);
     fx.emit(A.x, A.y, A.z, 5, { kind: 'smoke', color: 0xb0a48c, size: [0.08, 0.2], life: [0.15, 0.4], speed: 1.2, grow: 0.8, alpha: 0.35 });
     this.ctx.after(0.3, () => {
-      if (this.alive && this.roll <= 0 && this.knife <= 0 && this.heal <= 0 && this.hold === 'bow') this.gesture('1H_Ranged_Reload', (1.9 * 0.95) / reloadTime(this.relics), 0.55 * (reloadTime(this.relics) / 0.95));
+      if (this.alive && this.roll <= 0 && this.knife <= 0 && this.heal <= 0 && this.hold === 'bow') this.gesture('1H_Ranged_Reload', (1.9 * 0.95) / this.loading, 0.55 * (this.loading / 0.95));
     });
     this.ctx.noise(this.cell, 4);
   }

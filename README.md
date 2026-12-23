@@ -30,7 +30,16 @@ A third-person labyrinth crawl in three.js. Three floors, a flask of glowing pai
 | ![Glowing teal paint has run into the cracks of a stone wall and drawn the outline of a doorway](docs/screenshots/secret.jpg) | ![Two pendulum blades swinging across a red-lit corridor, a chest beyond them](docs/screenshots/blades.jpg) |
 | **Some walls are false.** Paint finds the cracks. Two blows with the knife, or one charging Minotaur, open the room behind. | **Traps hurt everyone.** Blades keep time, spike plates click before they strike, and skeletons chasing you never look down. |
 
-**Relics** last until the end of the run. Each floor has two, in gold chests, one of them behind a false wall. There are nine in all, so every run is different: bolts that set things alight, boots that wake nothing, a lantern that shows footprints, a coin that turns death away once a floor, and five more.
+| | |
+| --- | --- |
+| ![The Minotaur charging past the hero at a red cross sprayed on the wall](docs/screenshots/red.jpg) | ![A tall skeleton in a gold crown, its name and health across the top of the screen](docs/screenshots/champion.jpg) |
+| **The Minotaur can't bear red.** Paint a wall it can see, stand clear, and strike while it reels. Trap plates hold it for a moment too. | **Deeds.** Every floor has two, for health, relics or a weapon: light the old fires, put a crowned skeleton to rest, or let the maze do your killing. |
+
+**Fresh paint draws the dead.** They come to look at it, and forget their backs while they do. After a minute or so it stops smelling of you, so an old trail is safe.
+
+**The dead carry things.** Food works the moment you touch it: bread heals, broth halves blows, a haunch speeds up loading and figs let you run without tiring. Rarer finds are three other weapons and seven cloak dyes. Dyes are yours for good.
+
+**Relics** last until the end of the run. Each floor has two in gold chests, one of them behind a false wall, and some deeds pay with another. There are nine in all, so every run is different: bolts that set things alight, boots that wake nothing, a lantern that shows footprints, a coin that turns death away once a floor, and five more.
 
 **Three difficulties.** Gentle, Fair and Cruel. If you die you can carry on at a kinder one.
 
@@ -57,7 +66,7 @@ You need a browser with WebGL 2, and either a keyboard and mouse or a controller
 | Space | A | Dodge |
 | Left click | RT | Fire |
 | Hold R | LT | Aim |
-| F | X | Open a chest, use the knife, or break a false wall |
+| F | X | Open a chest, light a fire, take a weapon, use the knife, or break a false wall |
 | Hold middle click or E | RB | Spray paint freehand |
 | 1 to 8 | LB, with ◄ ► to choose | Stamp: left, ahead, right, cross, skull, ring, eye, riddle |
 | Mouse wheel | ▲ ▼ | Paint colour |
@@ -70,7 +79,7 @@ The game switches as soon as you touch the other one, and shows PlayStation and 
 
 ## How it fits together
 
-- `src/maze` is pure logic with no rendering: generating mazes, ray casts, what goes where on a floor, the rules of rune circles, traps, relics and difficulty, and the narrator's descriptions. The tests cover this, plus the camera lock and the controller.
+- `src/maze` is pure logic with no rendering: generating mazes, ray casts, what goes where on a floor, the rules of rune circles, traps, relics, loot, deeds, scent and difficulty, and the narrator's descriptions. The tests cover this, plus the camera lock and the controller.
 - `src/world` draws a floor: walls, baked torchlight, paint, rune circles, traps, false walls, pickups, projectiles, particles.
 - `src/actors` holds the player, camera, skeletons and Minotaur.
 - `src/game.ts` runs one floor. `src/main.ts` handles menus, saving and the frame loop.

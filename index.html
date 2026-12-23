@@ -26,6 +26,7 @@
       <div id="goal"></div>
       <div id="boss" hidden><span>The Minotaur</span><div class="bar"><i></i><b></b></div></div>
     </div>
+    <div id="deeds"></div>
     <div id="cross"><svg viewBox="0 0 64 64"><circle class="arc" cx="32" cy="32" r="17" pathLength="1" /><circle class="dot" cx="32" cy="32" r="1.8" /><path class="hit" d="M20 20l6 6M44 20l-6 6M20 44l6-6M44 44l-6-6" /></svg></div>
     <div id="hurtdir"><i></i></div>
     <div id="prompt"></div>
@@ -33,6 +34,7 @@
     <div id="voice" role="status"></div>
     <div id="toasts"></div>
     <div class="vitals">
+      <div id="buffs"></div>
       <div id="relics"></div>
       <div class="gauge life"><i></i><b></b><span></span></div>
       <div class="gauge breath"><i></i></div>
@@ -45,7 +47,7 @@
       <div class="slot" id="s-key"><img src="./art/icon_key.webp" alt="Keys" /><span></span></div>
       <div class="slot" id="s-map"><kbd data-key="KeyM">M</kbd><img src="./art/icon_map.webp" alt="Map scrolls" /><span></span></div>
       <div class="slot" id="s-medkit"><kbd data-key="KeyH">H</kbd><img src="./art/icon_medkit.webp" alt="Medkits" /><span></span></div>
-      <div class="slot big" id="s-bolts"><img src="./art/icon_bolts.webp" alt="Bolts" /><span></span></div>
+      <div class="slot big" id="s-bolts"><div id="bow"></div><img src="./art/icon_bolts.webp" alt="Bolts" /><span></span></div>
     </div>
   </div>
 
@@ -87,7 +89,7 @@
             <dt><kbd>Space</kbd></dt><dd>Dodge</dd>
             <dt><kbd>Left click</kbd></dt><dd>Fire the crossbow</dd>
             <dt><kbd>R</kbd> hold</dt><dd>Take aim</dd>
-            <dt><kbd>F</kbd></dt><dd>Open a chest, or use the knife</dd>
+            <dt><kbd>F</kbd></dt><dd>Open, light or take something, or use the knife</dd>
           </dl>
           <dl>
             <dt><kbd>Middle click</kbd> or <kbd>E</kbd></dt><dd>Spray paint freehand, held</dd>
@@ -96,7 +98,7 @@
             <dt><kbd>H</kbd></dt><dd>Use a medkit</dd>
             <dt><kbd>M</kbd></dt><dd>Read a map scroll</dd>
             <dt><kbd>C</kbd></dt><dd>Camera lock: recentre a resting view</dd>
-            <dt><kbd>P</kbd></dt><dd>Save a picture</dd>
+            <dt class="photo"><kbd>P</kbd></dt><dd class="photo">Save a picture</dd>
             <dt><kbd>Esc</kbd></dt><dd>Pause</dd>
           </dl>
         </div>
@@ -108,7 +110,7 @@
             <dt><kbd data-pad="a">A</kbd></dt><dd>Dodge</dd>
             <dt><kbd data-pad="rt">RT</kbd></dt><dd>Fire the crossbow</dd>
             <dt><kbd data-pad="lt">LT</kbd></dt><dd>Take aim, held</dd>
-            <dt><kbd data-pad="x">X</kbd></dt><dd>Open a chest, or use the knife</dd>
+            <dt><kbd data-pad="x">X</kbd></dt><dd>Open, light or take something, or use the knife</dd>
           </dl>
           <dl>
             <dt><kbd data-pad="rb">RB</kbd> hold</dt><dd>Spray paint freehand</dd>
@@ -118,12 +120,15 @@
             <dt><kbd data-pad="b">B</kbd></dt><dd>Use a medkit</dd>
             <dt><kbd data-pad="y">Y</kbd></dt><dd>Read a map scroll</dd>
             <dt><kbd data-pad="r3">R3</kbd></dt><dd>Camera lock: recentre a resting view</dd>
-            <dt><kbd data-pad="back">View</kbd></dt><dd>Save a picture</dd>
+            <dt class="photo"><kbd data-pad="back">View</kbd></dt><dd class="photo">Save a picture</dd>
             <dt><kbd data-pad="start">Menu</kbd></dt><dd>Pause</dd>
           </dl>
         </div>
-        <p>Bolts are scarce, so pull missed ones out of the walls and break barrels for more. Paint never runs out. Aim for the head. A shield only covers the front. A burning circle on the floor leads to its twin: stand inside and keep still.</p>
-        <p>Holes in the floor mean spikes. They click before they strike, and they strike the dead as well. Some walls are false: paint shows the cracks, and a knife or a charging Minotaur does the rest. Gold chests hold relics, which stay with you until the end.</p>
+        <div class="tips">
+          <p>Bolts are scarce, so pull missed ones out of the walls and break barrels for more. Paint never runs out. Aim for the head. A shield only covers the front. A burning circle on the floor leads to its twin: stand inside and keep still.</p>
+          <p>Holes in the floor mean spikes. They click before they strike, and they strike the dead as well. Some walls are false: paint shows the cracks, and a knife or a charging Minotaur does the rest. Gold chests hold relics, which stay with you until the end.</p>
+          <p>Fresh paint draws the dead. They come to look, and forget their backs while they do. The Minotaur can’t bear red: spray any wall it can see, stand clear, then strike while it reels. Food works the moment you touch it. Each floor has two extra deeds, listed in the corner, and both pay well.</p>
+        </div>
         <p class="for-keys aside">A controller works too. Press any button on it to see its layout here.</p>
         <button id="b-back">Back</button>
       </div>
@@ -144,6 +149,7 @@
           <label>Music<input type="range" id="r-music" min="0" max="1" step="0.05" /></label>
           <label class="tick">Camera lock<input type="checkbox" id="c-lock" /><span>Recentre a resting view</span></label>
           <label class="tick for-pad">Rumble<input type="checkbox" id="c-rumble" /><span>Shake the controller</span></label>
+          <div id="wardrobe"><span>Cloak</span><div></div><em></em></div>
         </div>
       </div>
       <div class="kept"></div>

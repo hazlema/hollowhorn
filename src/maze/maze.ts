@@ -393,6 +393,16 @@ export class Maze {
     }
     return touched;
   }
+
+  /** Move a circle in steps too short to jump a wall, however hard it is shoved. */
+  slide(p: { x: number; z: number }, dx: number, dz: number, r: number): void {
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (r * 0.8)));
+    for (let i = 0; i < n; i++) {
+      p.x += dx / n;
+      p.z += dz / n;
+      this.collide(p, r);
+    }
+  }
 }
 
 function pushOut(p: { x: number; z: number }, r: number, bx: number, bz: number, hx: number, hz: number): boolean {

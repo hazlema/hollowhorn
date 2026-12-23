@@ -14,6 +14,7 @@ export interface MapInfo {
   chests: readonly { x: number; z: number }[];
   spikes: readonly { x: number; z: number }[];
   blades: readonly { x: number; z: number; dir: number }[];
+  fires: readonly { x: number; z: number; lit: boolean }[];
   /** False walls you know about, by the colour that gave them away. */
   hollow: ReadonlyMap<number, number>;
   rings: readonly { a: { x: number; z: number }; b: { x: number; z: number }; color: number }[];
@@ -167,6 +168,22 @@ export function drawMap(canvas: HTMLCanvasElement, parchment: CanvasImageSource,
     g.moveTo(X(c.x) - 9, Y(c.z) - 1);
     g.lineTo(X(c.x) + 9, Y(c.z) - 1);
     g.stroke();
+  }
+  for (const f of o.fires) {
+    const [x, y] = [X(f.x), Y(f.z)];
+    g.strokeStyle = INK;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(x, y + 2, 9, 0, Math.PI);
+    g.closePath();
+    g.stroke();
+    if (!f.lit) continue;
+    g.fillStyle = '#c4501a';
+    g.beginPath();
+    g.moveTo(x - 7, y);
+    g.quadraticCurveTo(x - 7, y - 8, x, y - 17);
+    g.quadraticCurveTo(x + 7, y - 8, x + 7, y);
+    g.fill();
   }
   g.fillStyle = '#8c1d12';
   for (const k of o.keys) {

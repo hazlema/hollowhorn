@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { CELL, type Hit, type Maze, PILLAR } from '../maze/maze';
 import { shared } from './light';
 
+/** The colour the Minotaur can't stand. */
+export const RED = 1;
 export const PAINTS = [
   { name: 'teal', hex: 0x1fe0c4 },
   { name: 'crimson', hex: 0xff2f45 },
@@ -87,8 +89,8 @@ export class Paint {
   /** Colour name last used in each cell, for the narrator. */
   readonly byCell = new Map<number, string>();
   sprayed = 0;
-  /** Told about every touch of paint. */
-  onMark: ((hit: Hit, color: number) => void) | null = null;
+  /** Told about every touch of paint, and how much of it: seconds of spraying, or one for a stencil. */
+  onMark: ((hit: Hit, color: number, amount: number) => void) | null = null;
   private readonly cellAttr: THREE.InstancedBufferAttribute;
   private readonly colorAttr: THREE.InstancedBufferAttribute;
   private readonly wallOf = new Int32Array(MAX).fill(-1);
@@ -147,7 +149,7 @@ export class Paint {
       this.last = { ...hit };
     }
     if (hit.ny === 0 && Math.random() < dt * 1.5) this.drip(hit, color, size);
-    this.note(hit, color, -1);
+    this.note(hit, color, -1, dt);
     this.sprayed += dt;
   }
 
@@ -168,11 +170,11 @@ export class Paint {
     const long = hit.ny > 0 ? 1.85 : 1;
     this.put(at, size * (s.turn % 2 ? long : 1), size * (s.turn % 2 ? 1 : long), s.c, s.r, 1, color, turn, 0);
     if (s.turn && hit.ny === 0) for (let i = 0; i < 3; i++) this.drip({ ...at, y: at.y - size * 0.05 }, color, size * 0.5);
-    this.note(hit, color, stencil);
+    this.note(hit, color, stencil, 1);
   }
 
-  private note(hit: Hit, color: number, stencil: number): void {
-    this.onMark?.(hit, color);
+  private note(hit: Hit, color: number, stencil: number, amount: number): void {
+    this.onMark?.(hit, color, amount);
     const x = hit.x + hit.nx * 0.5;
     const z = hit.z + hit.nz * 0.5;
     const cell = this.maze.cellAt(x, z);

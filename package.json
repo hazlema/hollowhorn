@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:artifact": "tsc --noEmit && vite build --mode artifact --outDir dist-artifact && node tools/open-models.mjs dist-artifact/models",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

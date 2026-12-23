@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import * as BGU from 'three/addons/utils/BufferGeometryUtils.js';
 import { litBy } from '../world/light';
+import type { Red } from '../maze/scent';
 import type { Ctx } from './context';
 import { type Kind, Monster, turn } from './monster';
+import { GIRTH } from './player';
 
 const SPEC: Kind = {
   model: 'bull', hp: 900, walk: 1.9, run: 3.0, radius: 1.15, height: 3.7, headAt: 2.6, scale: 1.72, damage: 34, range: 3.3,
@@ -126,6 +128,13 @@ export class Minotaur extends Monster {
   private enraged = false;
   private grumble = 6;
   private key: THREE.Object3D | null = null;
+  /** The red it is about to run at, and how long until it falls for that again. */
+  private red: Red | null = null;
+  private wise = 0;
+  /** Extra time on its knees after hitting a wall that held. */
+  private reel = 0;
+  /** Seconds before a trap can hold it again. */
+  private pinned = 0;
 
   constructor(ctx: Ctx, x: number, z: number, yaw: number) {
     super(ctx, 'minotaur', SPEC, x, z, yaw, false);
@@ -156,7 +165,16 @@ export class Minotaur extends Monster {
     if (this.aware) return;
     this.aware = true;
     this.go('roar');
-    this.ctx.say('It has your scent.', 4);
+    this.ctx.say('It has your scent. They say it cannot bear the sight of red.', 6);
+  }
+
+  /** Is there red in front of it? */
+  private tempted(): boolean {
+    if (this.wise > 0) return false;
+    const { scent, maze, stats, once } = this.ctx;
+    this.red = scent.bait(maze, this.pos.x, this.pos.z, stats.time);
+    if (this.red && this.distance() < 30) once('red', 'It sees the red, and forgets you. Get clear.', 4.5);
+    return !!this.red;
   }
 
   private go(m: Mode): void {
@@ -211,7 +229,11 @@ export class Minotaur extends Monster {
       return;
     }
     const sees = player.alive && maze.clear(this.pos.x, this.pos.z, player.pos.x, player.pos.z);
+    const mark = this.red ?? player.pos;
     const toPlayer = Math.atan2(player.pos.x - this.pos.x, player.pos.z - this.pos.z);
+    const toMark = Math.atan2(mark.x - this.pos.x, mark.z - this.pos.z);
+    this.wise = Math.max(0, this.wise - dt);
+    this.pinned = Math.max(0, this.pinned - dt);
     this.cool = Math.max(0, this.cool - dt);
 
     if (!this.aware && player.alive && ((sees && dist < 24) || (nav[this.cell] >= 0 && nav[this.cell] < 6))) this.notice();
@@ -223,6 +245,10 @@ export class Minotaur extends Monster {
         break;
 
       case 'stalk': {
+        if (this.tempted()) {
+          this.go('windup');
+          break;
+        }
         if (!this.aware || !player.alive) {
           this.roam(dt);
           this.stomp(dt, 0.85, 0.5);
@@ -252,7 +278,9 @@ export class Minotaur extends Monster {
 
       case 'windup':
         // Pawing the ground: your cue to pick a wall and get out of the way.
-        this.yaw = turn(this.yaw, toPlayer, dt * 5);
+        // Even now a splash of red will turn it, but it has to paw the ground afresh.
+        if (!this.red && this.tempted()) this.m = Math.min(this.m, 0.35);
+        this.yaw = turn(this.yaw, toMark, dt * 5);
         this.stomp(dt, 0.22, 0.6);
         if (this.m > (this.enraged ? 0.75 : 1.05) * this.ctx.hard.warning) {
           this.cx = Math.sin(this.yaw);
@@ -264,7 +292,8 @@ export class Minotaur extends Monster {
       case 'charge': {
         const v = this.enraged ? 14.5 : 12.5;
         // It steers a little, but not enough to follow a good dodge.
-        if (dist > 4 && this.charged < 14 && this.faces(this.yaw, player.pos.x, player.pos.z) < 0.6) this.yaw = turn(this.yaw, toPlayer, dt * 0.55);
+        if (this.red) this.yaw = turn(this.yaw, toMark, dt * 4);
+        else if (dist > 4 && this.charged < 14 && this.faces(this.yaw, player.pos.x, player.pos.z) < 0.6) this.yaw = turn(this.yaw, toPlayer, dt * 0.55);
         this.cx = Math.sin(this.yaw);
         this.cz = Math.cos(this.yaw);
         const bx = this.pos.x;
@@ -281,9 +310,15 @@ export class Minotaur extends Monster {
           player.hurt(38, this.pos.x, this.pos.z, 13);
         }
         this.stuckFor = moved < v * dt * 0.45 ? this.stuckFor + dt : 0;
-        if (this.stuckFor > 0.045) this.crash();
+        if (this.red && Math.hypot(mark.x - this.pos.x, mark.z - this.pos.z) < this.spec.radius + 0.75) {
+          // Straight into it.
+          this.cx = -this.red.nx;
+          this.cz = -this.red.nz;
+          this.crash();
+        } else if (this.stuckFor > 0.045) this.crash();
         else if (this.charged > 45) {
           this.cool = 2.5;
+          this.red = null;
           this.go('stalk');
         }
         break;
@@ -291,7 +326,8 @@ export class Minotaur extends Monster {
 
       case 'dazed':
         if (Math.random() < dt * 12) fx.emit(this.pos.x, 3.5, this.pos.z, 1, { kind: 'glow', color: 0xffd860, size: [0.12, 0.22], life: [0.4, 0.8], speed: 1, spread: 0.7, power: 2 });
-        if (this.m > (this.enraged ? 2.4 : 3.2)) {
+        if (this.m > (this.enraged ? 2.4 : 3.2) + this.reel) {
+          this.reel = 0;
           this.cool = 2.2;
           this.go('stalk');
         }
@@ -333,8 +369,8 @@ export class Minotaur extends Monster {
       // It is solid: it shoves you aside.
       const r = this.spec.radius + 0.35;
       if (dist < r && dist > 0.01 && player.alive) {
-        player.pos.x += ((player.pos.x - this.pos.x) / dist) * (r - dist);
-        player.pos.z += ((player.pos.z - this.pos.z) / dist) * (r - dist);
+        const k = (r - dist) / dist;
+        maze.slide(player.pos, (player.pos.x - this.pos.x) * k, (player.pos.z - this.pos.z) * k, GIRTH);
       }
     }
     this.root.rotation.y = this.yaw;
@@ -361,6 +397,14 @@ export class Minotaur extends Monster {
     fx.rubble(x, 1.7, z, 0x5a3430);
     // Inner walls give way, and the maze is never quite the same again.
     if (hit?.kind === 'wall' && !maze.isOuter(hit.wall)) this.ctx.smash(hit.wall);
+    if (this.red) {
+      this.ctx.scent.spend(this.red);
+      this.red = null;
+      // It takes a while to be fooled again.
+      this.wise = 9;
+      this.reel = 1.5;
+    }
+    if (this.distance() < 30) this.ctx.once('dazed', 'It reels. While it does, every wound goes twice as deep.', 5);
     this.push.set(-this.cx * 5, -this.cz * 5);
     this.go('dazed');
   }
@@ -381,9 +425,17 @@ export class Minotaur extends Monster {
     }
     if (!this.enraged && this.hp < this.maxHp * 0.5) {
       this.enraged = true;
+      this.red = null;
       this.cool = 0.5;
       this.go('roar');
       this.ctx.say('It is bleeding, and it is angry.', 4);
+    } else if (by === 'maze' && !this.dazed && this.pinned <= 0) {
+      // Spikes and blades stop even this one for a moment.
+      this.pinned = 7;
+      this.red = null;
+      this.reel = -1.2;
+      this.go('dazed');
+      if (this.distance() < 30) this.ctx.once('pinned', 'The maze has it by the hoof. Strike while it is stuck.', 4.5);
     }
   }
 

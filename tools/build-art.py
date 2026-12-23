@@ -144,19 +144,23 @@ for i, name in enumerate(["bolts", "medkit", "key", "map", "paint", "seal"]):
     sq.paste(cell, ((side - cell.size[0]) // 2, (side - cell.size[1]) // 2))
     save(sq.resize((192, 192), Image.LANCZOS), f"art/icon_{name}.webp", 90)
 
-# Nine relics on one 3 by 3 sheet. The painter kept to the rows only roughly, so cut between them.
-relics = load("relics")
-rows, cols = (0, 418, 885, 1360), (0, 450, 940, 1360)
-sheet9 = Image.new("RGBA", (576, 576))
-for i in range(9):
-    x, y = i % 3, i // 3
-    cell = cut_out(relics.crop((cols[x], rows[y], cols[x + 1], rows[y + 1])), 14)
-    box = cell.getchannel("A").point(lambda a: 255 if a > 40 else 0).getbbox()
-    cell = cell.crop(box)
-    k = 176 / max(cell.size)
-    cell = cell.resize((round(cell.size[0] * k), round(cell.size[1] * k)), Image.LANCZOS)
-    sheet9.paste(cell, (x * 192 + (192 - cell.size[0]) // 2, y * 192 + (192 - cell.size[1]) // 2))
-save(sheet9, "textures/relics.webp", 90)
+def nine(name, rows, cols):
+    """Nine pictures on one 3 by 3 sheet. The painter kept to the grid only roughly, so say where to cut."""
+    img = load(name)
+    sheet9 = Image.new("RGBA", (576, 576))
+    for i in range(9):
+        x, y = i % 3, i // 3
+        cell = cut_out(img.crop((cols[x], rows[y], cols[x + 1], rows[y + 1])), 14)
+        box = cell.getchannel("A").point(lambda a: 255 if a > 40 else 0).getbbox()
+        cell = cell.crop(box)
+        k = 176 / max(cell.size)
+        cell = cell.resize((round(cell.size[0] * k), round(cell.size[1] * k)), Image.LANCZOS)
+        sheet9.paste(cell, (x * 192 + (192 - cell.size[0]) // 2, y * 192 + (192 - cell.size[1]) // 2))
+    save(sheet9, f"textures/{name}.webp", 90)
+
+
+nine("relics", (0, 418, 885, 1360), (0, 450, 940, 1360))
+nine("goods", (0, 440, 872, 1360), (0, 438, 908, 1360))
 
 tap = load("tapestries")
 tw, th = tap.size[0] // 3, tap.size[1] // 2

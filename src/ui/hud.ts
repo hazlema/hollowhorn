@@ -1,7 +1,9 @@
 import type { Player } from '../actors/player';
 import { url } from '../core/assets';
 import type { Input } from '../core/input';
-import { type RelicId, relic, relicCell } from '../maze/relics';
+import { type Deed, DEEDS } from '../maze/deeds';
+import { type BowId, bow, FOODS, type FoodId } from '../maze/loot';
+import { type RelicId, relicCell } from '../maze/relics';
 import { PAINTS, STENCILS } from '../world/paint';
 
 const $ = <T extends HTMLElement>(q: string): T => document.querySelector<T>(q)!;
@@ -31,15 +33,19 @@ export function stencilIcons(atlas: CanvasImageSource & { width: number; height:
   }));
 }
 
-/** A relic's picture, cut from the sheet. */
-export function relicIcon(id: RelicId): HTMLElement {
-  const { c, r } = relicCell(id);
+/** A picture cut from a sheet of nine. */
+function cut(sheet: 'relics' | 'goods', c: number, r: number): HTMLElement {
   const i = document.createElement('i');
   i.className = 'relic';
-  i.style.backgroundImage = `url(${url('textures/relics.webp')})`;
+  i.style.backgroundImage = `url(${url(`textures/${sheet}.webp`)})`;
   i.style.backgroundPosition = `${c * 50}% ${r * 50}%`;
   return i;
 }
+
+export const relicIcon = (id: RelicId): HTMLElement => cut('relics', relicCell(id).c, relicCell(id).r);
+const goods = (n: number): HTMLElement => cut('goods', n % 3, Math.floor(n / 3));
+/** The crossbow you start with has no picture. */
+export const bowIcon = (id: BowId): HTMLElement | null => (bow(id).icon < 0 ? null : goods(bow(id).icon));
 
 export class Hud {
   private readonly root = $('#hud');
@@ -57,6 +63,8 @@ export class Hud {
   private readonly boss = $('#boss');
   private readonly relics = $('#relics');
   private readonly foundEl = $('#found');
+  private readonly deedsEl = $('#deeds');
+  private readonly buffs = new Map<FoodId, HTMLElement>();
   private foundFor = 0;
   private readonly stencilEls: HTMLElement[] = [];
   private readonly swatches: HTMLElement[] = [];
@@ -76,6 +84,15 @@ export class Hud {
       $('#stencils').append(d);
       this.stencilEls.push(d);
     });
+    for (const f of FOODS) {
+      const d = document.createElement('div');
+      d.append(goods(f.icon), document.createElement('b'));
+      d.style.setProperty('--c', css(f.hex));
+      d.title = f.name;
+      d.hidden = true;
+      $('#buffs').append(d);
+      this.buffs.set(f.id, d);
+    }
     for (const p of PAINTS) {
       const i = document.createElement('i');
       i.style.setProperty('--c', css(p.hex));
@@ -115,15 +132,25 @@ export class Hud {
     while (this.toasts.childElementCount > 4) this.toasts.firstElementChild!.remove();
     window.setTimeout(() => d.remove(), 2400);
   }
-  /** You picked up a relic: what it is, and what it does. */
-  found(id: RelicId): void {
-    const r = relic(id);
+  /** What there is to do here besides leaving. */
+  deeds(list: readonly Deed[]): void {
+    this.deedsEl.replaceChildren(...list.map((d) => {
+      const [row, n, s] = [document.createElement('div'), document.createElement('span'), document.createElement('small')];
+      row.className = d.done ? 'done' : '';
+      n.textContent = d.need > 1 && !d.done ? ` ${d.have}/${d.need}` : '';
+      s.textContent = d.done ? '' : DEEDS[d.id].gives;
+      row.append(d.text, n, s);
+      return row;
+    }));
+  }
+  /** You picked up something rare: what it is, and what it does. */
+  found(icon: HTMLElement, name: string, does: string): void {
     const text = document.createElement('div');
     const [h, p] = [document.createElement('h3'), document.createElement('p')];
-    h.textContent = r.name;
-    p.textContent = r.does;
+    h.textContent = name;
+    p.textContent = does;
     text.append(h, p);
-    this.foundEl.replaceChildren(relicIcon(id), text);
+    this.foundEl.replaceChildren(icon, text);
     this.foundEl.classList.add('on');
     this.foundFor = 6;
   }
@@ -160,7 +187,7 @@ export class Hud {
     return true;
   }
 
-  update(dt: number, p: Player, camYaw: number, foe: boolean, need: number, boss: { hp: number; max: number } | null, wind: number | null): void {
+  update(dt: number, p: Player, camYaw: number, foe: boolean, need: number, boss: { name: string; hp: number; max: number } | null, wind: number | null): void {
     if (this.voiceFor > 0 && (this.voiceFor -= dt) <= 0) this.voiceEl.classList.remove('on');
     if (this.foundFor > 0 && (this.foundFor -= dt) <= 0) this.foundEl.classList.remove('on');
 
@@ -203,6 +230,14 @@ export class Hud {
       }));
     }
 
+    for (const f of FOODS) {
+      const left = p.fed.get(f.id) ?? 0;
+      const e = this.buffs.get(f.id)!;
+      e.hidden = left <= 0;
+      if (left > 0) (e.lastElementChild as HTMLElement).style.transform = `scaleX(${left / f.seconds})`;
+    }
+    if (this.changed('bow', p.bow.id)) $('#bow').replaceChildren(...[bowIcon(p.bow.id)].filter((i) => i !== null));
+
     if (p.color !== this.color) {
       this.color = p.color;
       this.swatches.forEach((s, i) => s.classList.toggle('on', i === p.color));
@@ -224,8 +259,9 @@ export class Hud {
     if (p.pain > 0) this.dir.style.transform = `rotate(${camYaw - p.painFrom}rad)`;
 
     this.boss.hidden = !boss;
-    if (boss && this.changed('boss', Math.ceil(boss.hp))) {
+    if (boss && this.changed('boss', `${boss.name} ${Math.ceil(boss.hp)}`)) {
       const t = `scaleX(${Math.max(0, boss.hp / boss.max)})`;
+      this.boss.querySelector('span')!.textContent = boss.name;
       this.boss.querySelector('b')!.style.transform = t;
       this.boss.querySelector('i')!.style.transform = t;
     }

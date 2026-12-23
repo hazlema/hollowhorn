@@ -1,9 +1,10 @@
 import { Rng } from '../core/rng';
+import { type DeedId, NAMES, pickDeeds } from './deeds';
 import type { FloorSpec, MonsterKind } from './floors';
 import { CELL, type Dir, DIRS, DX, DZ, type Maze, opposite, WALL_T } from './maze';
 import type { RingSpot } from './rings';
 
-export type ItemKind = 'bolts' | 'medkit' | 'map' | 'key' | 'relic';
+export type ItemKind = 'bolts' | 'medkit' | 'map' | 'key' | 'relic' | 'food' | 'bow' | 'cloak';
 export type PropKind = 'barrel' | 'crate' | 'keg' | 'crates' | 'rubble' | 'candles' | 'sword';
 
 export interface Placed {
@@ -31,6 +32,11 @@ export interface FloorPlan {
   spikes: { cell: number; x: number; z: number }[];
   /** Blades swing across the corridor, which runs along `dir`. */
   blades: { cell: number; x: number; z: number; dir: Dir; phase: number }[];
+  /** Cold braziers, if this floor asks for them to be lit. */
+  fires: Placed[];
+  deeds: DeedId[];
+  /** Which of the monsters has a name, if this floor asks for its head. */
+  champion: { index: number; name: string } | null;
 }
 
 /** Yaw that makes something face along a direction, for models that look down +z. */
@@ -293,10 +299,33 @@ export function populate(m: Maze, spec: FloorSpec, rng: Rng): FloorPlan {
     if (c === undefined) break;
     spikes.push({ cell: c, x: m.centreX(c), z: m.centreZ(c) });
   }
-  const underfoot = new Set([...ringCells, ...set, ...secrets.map((s) => s.cell)]);
+
+  // Deeds last of all. Braziers stand well apart, against bare walls, where nothing else is.
+  const pretend = new Set(secrets.map((s) => s.wall));
+  const cold: Placed[] = [];
+  const quiet = dice.shuffle(cells.filter((c) => !full.has(c) && !set.includes(c) && walk[c] >= 2));
+  while (cold.length < 3) {
+    const far = m.distances([start, ...cold.map((f) => f.cell)]);
+    let best: { c: number; d: Dir } | null = null;
+    for (const c of quiet) {
+      if (cold.some((f) => f.cell === c) || (best && far[c] <= far[best.c])) continue;
+      const d = DIRS.find((k) => !m.open(c, k) && !walls.has(m.wallId(c, k)) && !pretend.has(m.wallId(c, k)));
+      if (d !== undefined) best = { c, d };
+    }
+    if (!best) break;
+    cold.push(onWall(best.c, best.d, 0.55));
+  }
+  const able = monsters.filter((k) => k.kind !== 'minotaur' && k.kind !== 'mage');
+  const strong = able.filter((k) => k.kind !== 'minion');
+  const deeds = pickDeeds(spec.id, { fires: cold.length === 3, champion: able.length > 0, traps: spikes.length + blades.length > 1 }, dice);
+  const name = dice.pick(NAMES);
+  const champion = deeds.includes('champion') ? { index: monsters.indexOf(dice.pick(strong.length ? strong : able)), name } : null;
+  const fires = deeds.includes('fires') ? cold : [];
+
+  const underfoot = new Set([...ringCells, ...set, ...secrets.map((s) => s.cell), ...fires.map((f) => f.cell)]);
 
   const startYaw = yawOf(m.exits(start)[0] ?? 0);
-  return { start, startYaw, exit, gateDir, gateWall, items, chests, monsters, torches, tapestries, props: props.filter((p) => !underfoot.has(p.cell)), rings, secrets, spikes, blades };
+  return { start, startYaw, exit, gateDir, gateWall, items, chests, monsters, torches, tapestries, props: props.filter((p) => !underfoot.has(p.cell)), rings, secrets, spikes, blades, fires, deeds, champion };
 }
 
 /**
